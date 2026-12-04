@@ -3,15 +3,16 @@ import QtQuick 2.5
 Rectangle {
     id: libView
     property var appRoot
-    color: "#ffffff"
+    color: "#FFFFFF"
 
     // Sub-tabs: "library" | "catalog" | "downloaded"
     property string currentTab: "library"
-    // When non-null, we are inspecting chapters of a selected series
     property bool showingChapters: false
     property string selectedLanguage: ""
 
     function px(v) { return appRoot ? appRoot.px(v) : v }
+
+    readonly property int gridColumns: width > height ? 4 : 3
 
     function isChapterCached(chapterId) {
         if (!appRoot || !appRoot.cachedChapterIds) return false
@@ -19,6 +20,15 @@ Rectangle {
             if (appRoot.cachedChapterIds[i] === chapterId) return true
         }
         return false
+    }
+
+    function seriesThumbUrl(item) {
+        var _rev = appRoot ? appRoot.thumbnailRevision : 0
+        if (!item) return ""
+        if (appRoot && appRoot.thumbnailsBySeries && appRoot.thumbnailsBySeries[String(item.id)]) {
+            return appRoot.thumbnailsBySeries[String(item.id)]
+        }
+        return item.thumbnailFileUrl || ""
     }
 
     function runSearch() {
@@ -31,30 +41,22 @@ Rectangle {
         appRoot.requestLibrary(currentTab, searchInput.text, selectedLanguage)
     }
 
-    // Top anchor spacer (navigation bar is owned by main.qml)
-    Item {
-        id: header
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: px(8)
-    }
-
-    // Tab bar & search controls (hidden when inside a series' chapter list)
+    // Controls strip (hidden when inspecting a series' chapter list)
     Column {
         id: controlsCol
         visible: !libView.showingChapters
-        anchors.top: header.bottom
-        anchors.topMargin: px(22)
+        anchors.top: parent.top
+        anchors.topMargin: px(16)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.leftMargin: px(40)
         anchors.rightMargin: px(40)
-        spacing: px(18)
+        spacing: px(16)
 
-        // Tabs row
+        // Sub-tabs + search on one clean row in landscape, stacked in portrait
         Row {
-            spacing: px(14)
+            width: parent.width
+            spacing: px(12)
 
             Repeater {
                 model: [
@@ -65,8 +67,8 @@ Rectangle {
 
                 delegate: Rectangle {
                     property bool active: libView.currentTab === modelData.id
-                    width: px(206)
-                    height: px(58)
+                    width: px(198)
+                    height: px(56)
                     radius: px(10)
                     color: active ? "#16181D" : "#F5F7FA"
                     border.color: active ? "#16181D" : "#CBD4E1"
@@ -78,7 +80,7 @@ Rectangle {
                             ? (modelData.label + " (" + (appRoot.cachedChapters ? appRoot.cachedChapters.length : 0) + ")")
                             : modelData.label
                         font.family: "Noto Sans"
-                        font.pixelSize: px(22)
+                        font.pixelSize: px(21)
                         font.bold: active
                         color: active ? "#FFFFFF" : "#16181D"
                     }
@@ -92,20 +94,43 @@ Rectangle {
                     }
                 }
             }
+
+            // Refresh button on right
+            Item { width: Math.max(0, parent.width - px(740)); height: 1 }
+
+            Rectangle {
+                width: px(114)
+                height: px(56)
+                radius: px(10)
+                color: "#FFFFFF"
+                border.color: "#CBD4E1"
+                border.width: 2
+                Text {
+                    anchors.centerIn: parent
+                    text: "Refresh"
+                    font.family: "Noto Sans"
+                    font.pixelSize: px(20)
+                    color: "#16181D"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: libView.runSearch()
+                }
+            }
         }
 
-        // Search + language filter row (for Library & Catalog)
+        // Search row
         Row {
             visible: libView.currentTab !== "downloaded"
             width: parent.width
             spacing: px(12)
 
             Rectangle {
-                width: parent.width - px(250)
-                height: px(64)
-                radius: px(8)
-                color: "#ffffff"
-                border.color: "#111111"
+                width: parent.width - px(142)
+                height: px(60)
+                radius: px(10)
+                color: "#F8FAFC"
+                border.color: "#CBD4E1"
                 border.width: 2
 
                 TextInput {
@@ -115,8 +140,8 @@ Rectangle {
                     anchors.rightMargin: px(18)
                     verticalAlignment: TextInput.AlignVCenter
                     font.family: "Noto Sans"
-                    font.pixelSize: px(24)
-                    color: "#111111"
+                    font.pixelSize: px(23)
+                    color: "#16181D"
                     clip: true
                     onAccepted: libView.runSearch()
                     onActiveFocusChanged: {
@@ -131,46 +156,23 @@ Rectangle {
                     anchors.leftMargin: px(18)
                     text: "Search comics..."
                     font.family: "Noto Sans"
-                    font.pixelSize: px(24)
-                    color: "#777777"
+                    font.pixelSize: px(22)
+                    color: "#7C8798"
                 }
             }
 
             Rectangle {
-                width: px(140)
-                height: px(64)
-                radius: px(8)
-                color: "#111111"
+                width: px(130)
+                height: px(60)
+                radius: px(10)
+                color: "#1D7BE0"
                 Text {
                     anchors.centerIn: parent
                     text: "Search"
                     font.family: "Noto Sans"
-                    font.pixelSize: px(23)
+                    font.pixelSize: px(22)
                     font.bold: true
-                    color: "#ffffff"
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: {
-                        searchInput.focus = false
-                        libView.runSearch()
-                    }
-                }
-            }
-
-            Rectangle {
-                width: px(86)
-                height: px(64)
-                radius: px(8)
-                color: "#ffffff"
-                border.color: "#111111"
-                border.width: 2
-                Text {
-                    anchors.centerIn: parent
-                    text: "↻"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(30)
-                    color: "#111111"
+                    color: "#FFFFFF"
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -179,376 +181,295 @@ Rectangle {
             }
         }
 
-        // Language filter pills
-        Row {
-            visible: libView.currentTab !== "downloaded"
-            spacing: px(10)
+        // Notice banner if offline
+        Rectangle {
+            visible: !!(appRoot && appRoot.libraryNotice && appRoot.libraryNotice.length > 0 && libView.currentTab !== "downloaded")
+            width: parent.width
+            height: noticeText.implicitHeight + px(24)
+            radius: px(10)
+            color: "#FFF7E6"
+            border.color: "#D48806"
+            border.width: 2
 
-            Repeater {
-                model: [
-                    { code: "", label: "All" },
-                    { code: "ja", label: "JA" },
-                    { code: "zh", label: "ZH" },
-                    { code: "ko", label: "KO" },
-                    { code: "es", label: "ES" },
-                    { code: "fr", label: "FR" },
-                    { code: "de", label: "DE" }
-                ]
+            Text {
+                id: noticeText
+                anchors.fill: parent
+                anchors.margins: px(12)
+                text: appRoot ? appRoot.libraryNotice : ""
+                font.family: "Noto Sans"
+                font.pixelSize: px(20)
+                color: "#16181D"
+                wrapMode: Text.WordWrap
+            }
+        }
+    }
 
-                delegate: Rectangle {
-                    property bool active: libView.selectedLanguage === modelData.code
-                    width: px(82)
-                    height: px(48)
-                    radius: px(6)
-                    color: active ? "#111111" : "#ffffff"
-                    border.color: "#111111"
-                    border.width: active ? 2 : 1
+    // === SERIES COVER GRID (My Library & Catalog) ===
+    GridView {
+        id: seriesGrid
+        visible: !libView.showingChapters && libView.currentTab !== "downloaded"
+        anchors.top: controlsCol.bottom
+        anchors.topMargin: px(22)
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: px(32)
+        anchors.rightMargin: px(32)
+        anchors.bottomMargin: px(24)
+        clip: true
 
-                    Text {
+        cellWidth: Math.floor(width / libView.gridColumns)
+        cellHeight: Math.round(cellWidth * 1.48)
+        model: appRoot ? appRoot.libraryItems : []
+
+        delegate: Item {
+            id: seriesTile
+            width: seriesGrid.cellWidth
+            height: seriesGrid.cellHeight
+
+            property string thumbUrl: libView.seriesThumbUrl(modelData)
+
+            Column {
+                anchors.fill: parent
+                anchors.margins: px(12)
+                spacing: px(10)
+
+                // 3:4 Cover Thumbnail frame
+                Rectangle {
+                    id: coverBox
+                    width: parent.width
+                    height: Math.round(parent.width * 1.24)
+                    radius: px(12)
+                    color: "#EEF3F9"
+                    border.color: "#CBD4E1"
+                    border.width: 2
+                    clip: true
+
+                    // Clean typographic fallback while cover loads
+                    Column {
+                        visible: coverImg.status !== Image.Ready
                         anchors.centerIn: parent
-                        text: modelData.label
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(21)
-                        font.bold: active
-                        color: active ? "#ffffff" : "#111111"
+                        width: parent.width - px(28)
+                        spacing: px(8)
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: (modelData.title && modelData.title.length > 0) ? modelData.title.charAt(0) : "L"
+                            font.family: "EB Garamond"
+                            font.pixelSize: px(68)
+                            font.bold: true
+                            color: "#1D7BE0"
+                        }
+                        Text {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            maximumLineCount: 2
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideRight
+                            text: modelData.title || ""
+                            font.family: "Noto Sans SC"
+                            font.pixelSize: px(20)
+                            color: "#555E6D"
+                        }
                     }
 
-                    MouseArea {
+                    Image {
+                        id: coverImg
                         anchors.fill: parent
-                        onClicked: {
-                            libView.selectedLanguage = modelData.code
-                            libView.runSearch()
+                        source: seriesTile.thumbUrl
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                        cache: true
+                        smooth: true
+                    }
+
+                    // Language pill top-left
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.margins: px(10)
+                        width: langTag.implicitWidth + px(18)
+                        height: px(32)
+                        radius: px(8)
+                        color: "#EE16181D"
+                        Text {
+                            id: langTag
+                            anchors.centerIn: parent
+                            text: String(modelData.language || "").toUpperCase()
+                            font.family: "Noto Sans"
+                            font.pixelSize: px(16)
+                            font.bold: true
+                            color: "#FFFFFF"
+                        }
+                    }
+
+                    // Resume pill bottom-left if user has progress
+                    Rectangle {
+                        visible: !!(modelData.lastChapterId)
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.margins: px(10)
+                        height: px(38)
+                        radius: px(8)
+                        color: "#EE1D7BE0"
+                        Text {
+                            anchors.centerIn: parent
+                            width: parent.width - px(16)
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                            text: modelData.lastEpisodeNo
+                                ? ("Continue Ch. " + modelData.lastEpisodeNo)
+                                : "Continue Reading"
+                            font.family: "Noto Sans"
+                            font.pixelSize: px(17)
+                            font.bold: true
+                            color: "#FFFFFF"
                         }
                     }
                 }
-            }
-        }
 
-        // Setup / offline notice strip
-        Rectangle {
-            visible: !!(appRoot && (!appRoot.config.hasApiKey || appRoot.libraryNotice.length > 0)) && libView.currentTab !== "downloaded"
-            width: parent.width
-            height: noticeRow.implicitHeight + px(28)
-            radius: px(8)
-            color: "#f4f4f4"
-            border.color: "#111111"
-            border.width: 2
-
-            Row {
-                id: noticeRow
-                anchors.fill: parent
-                anchors.margins: px(14)
-                spacing: px(20)
+                // Series title + chapter count
+                Text {
+                    width: parent.width
+                    maximumLineCount: 2
+                    wrapMode: Text.WordWrap
+                    elide: Text.ElideRight
+                    text: modelData.title || modelData.titleEn || ("Series " + modelData.id)
+                    font.family: "Noto Sans SC"
+                    font.pixelSize: px(21)
+                    font.bold: true
+                    color: "#16181D"
+                }
 
                 Text {
-                    width: parent.width - px(210)
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: (appRoot && !appRoot.config.hasApiKey)
-                        ? "Add your Lexirise Pro API key (from Settings on lexirise.app) to sync your comic library."
-                        : (appRoot ? appRoot.libraryNotice : "")
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: modelData.chapterCount + (modelData.chapterCount === 1 ? " chapter" : " chapters")
                     font.family: "Noto Sans"
-                    font.pixelSize: px(23)
-                    color: "#111111"
-                    wrapMode: Text.WordWrap
-                }
-
-                Rectangle {
-                    visible: !!(appRoot && !appRoot.config.hasApiKey)
-                    width: px(180)
-                    height: px(56)
-                    anchors.verticalCenter: parent.verticalCenter
-                    radius: px(8)
-                    color: "#111111"
-                    Text {
-                        anchors.centerIn: parent
-                        text: "Open Settings"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(21)
-                        font.bold: true
-                        color: "#ffffff"
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: if (appRoot) appRoot.activeScreen = "settings"
-                    }
+                    font.pixelSize: px(18)
+                    color: "#555E6D"
                 }
             }
-        }
-    }
 
-    // Chapter list header bar (when viewing a series' chapters)
-    Item {
-        id: chapterHeader
-        visible: libView.showingChapters
-        anchors.top: header.bottom
-        anchors.topMargin: px(20)
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.leftMargin: px(40)
-        anchors.rightMargin: px(40)
-        height: px(76)
-
-        Rectangle {
-            id: backSeriesBtn
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            width: px(144)
-            height: px(60)
-            radius: px(8)
-            color: "#ffffff"
-            border.color: "#111111"
-            border.width: 2
-            Text {
-                anchors.centerIn: parent
-                text: "< Series"
-                font.family: "Noto Sans"
-                font.pixelSize: px(24)
-                color: "#111111"
-            }
-            MouseArea {
-                anchors.fill: parent
-                onClicked: libView.showingChapters = false
-            }
-        }
-
-        Column {
-            anchors.left: backSeriesBtn.right
-            anchors.leftMargin: px(22)
-            anchors.right: sortBtn.left
-            anchors.rightMargin: px(16)
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: px(4)
-
-            Text {
-                width: parent.width
-                text: (appRoot && appRoot.selectedSeries) ? appRoot.selectedSeries.title : ""
-                font.family: "Noto Sans"
-                font.pixelSize: px(30)
-                font.bold: true
-                color: "#111111"
-                elide: Text.ElideRight
-            }
-
-            Text {
-                visible: !!(appRoot && appRoot.selectedSeries && appRoot.selectedSeries.titleEn)
-                width: parent.width
-                text: (appRoot && appRoot.selectedSeries && appRoot.selectedSeries.titleEn) ? appRoot.selectedSeries.titleEn : ""
-                font.family: "Noto Sans"
-                font.pixelSize: px(21)
-                color: "#555555"
-                elide: Text.ElideRight
-            }
-        }
-
-        Rectangle {
-            id: sortBtn
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: px(164)
-            height: px(60)
-            radius: px(8)
-            color: "#ffffff"
-            border.color: "#111111"
-            border.width: 2
-            Text {
-                anchors.centerIn: parent
-                text: (appRoot && appRoot.chapterOrder === "desc") ? "Newest first" : "Ch 1 first"
-                font.family: "Noto Sans"
-                font.pixelSize: px(22)
-                color: "#111111"
-            }
             MouseArea {
                 anchors.fill: parent
                 onClicked: {
-                    if (appRoot && appRoot.selectedSeries) {
-                        var nextOrder = appRoot.chapterOrder === "asc" ? "desc" : "asc"
-                        appRoot.requestChapters(appRoot.selectedSeries.id, nextOrder)
-                    }
+                    libView.showingChapters = true
+                    if (appRoot) appRoot.requestChapters(modelData, "asc")
                 }
             }
         }
     }
 
-    // Content area: Series list / Downloaded list / Chapters list
-    Item {
-        anchors.top: libView.showingChapters ? chapterHeader.bottom : controlsCol.bottom
-        anchors.topMargin: px(24)
+    // Loading / empty state for Library & Catalog
+    Text {
+        visible: !libView.showingChapters && libView.currentTab !== "downloaded" &&
+            ((appRoot && appRoot.libraryLoading) || !appRoot || !appRoot.libraryItems || appRoot.libraryItems.length === 0)
+        anchors.centerIn: seriesGrid
+        text: (appRoot && appRoot.libraryLoading)
+            ? "Loading your comics..."
+            : (libView.currentTab === "library"
+                ? "No comics in your library yet. Switch to Catalog to browse."
+                : "No comics found.")
+        font.family: "Noto Sans"
+        font.pixelSize: px(26)
+        color: "#555E6D"
+    }
+
+    // === DOWNLOADED CHAPTERS LIST ===
+    ListView {
+        id: downloadedList
+        visible: !libView.showingChapters && libView.currentTab === "downloaded"
+        anchors.top: controlsCol.bottom
+        anchors.topMargin: px(22)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.leftMargin: px(40)
         anchors.rightMargin: px(40)
         anchors.bottomMargin: px(28)
+        spacing: px(14)
+        clip: true
+        model: appRoot ? appRoot.cachedChapters : []
 
-        // 1. Series List (Library / Catalog)
-        ListView {
-            id: seriesList
-            visible: !libView.showingChapters && libView.currentTab !== "downloaded"
-            anchors.fill: parent
-            clip: true
-            spacing: px(16)
-            model: appRoot ? appRoot.libraryItems : []
+        delegate: Rectangle {
+            width: downloadedList.width
+            height: px(96)
+            radius: px(12)
+            color: "#F8FAFC"
+            border.color: "#CBD4E1"
+            border.width: 2
 
-            delegate: Rectangle {
-                width: seriesList.width
-                height: px(120)
-                radius: px(10)
-                color: seriesTap.pressed ? "#eeeeee" : "#fafafa"
-
-                MouseArea {
-                    id: seriesTap
-                    anchors.fill: parent
-                    onClicked: {
-                        libView.showingChapters = true
-                        if (appRoot) appRoot.requestChapters(modelData.id, appRoot.chapterOrder)
-                    }
-                }
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: px(22)
+                anchors.right: actionsRow.left
+                anchors.rightMargin: px(16)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: px(14)
 
                 Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: px(24)
-                    anchors.right: resumeBtn.visible ? resumeBtn.left : parent.right
-                    anchors.rightMargin: px(20)
-                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width
                     spacing: px(6)
-
                     Text {
                         width: parent.width
-                        text: modelData.title || ""
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(30)
+                        elide: Text.ElideRight
+                        text: modelData.title
+                        font.family: "Noto Sans SC"
+                        font.pixelSize: px(25)
                         font.bold: true
-                        color: "#111111"
-                        elide: Text.ElideRight
+                        color: "#16181D"
                     }
-
                     Text {
-                        width: parent.width
-                        text: {
-                            var parts = []
-                            if (modelData.language) parts.push(modelData.language.toUpperCase())
-                            parts.push((modelData.chapterCount || 0) + " chapters")
-                            if (modelData.isUserUpload) parts.push("Upload")
-                            if (modelData.titleEn && modelData.titleEn !== modelData.title) parts.push(modelData.titleEn)
-                            return parts.join("  ·  ")
-                        }
+                        text: String(modelData.language || "").toUpperCase() +
+                            "  ·  Page " + ((modelData.resumeSliceIndex || 0) + 1) + " of " + Math.max(1, modelData.sliceCount || 1)
                         font.family: "Noto Sans"
-                        font.pixelSize: px(22)
-                        color: "#555555"
-                        elide: Text.ElideRight
+                        font.pixelSize: px(19)
+                        color: "#555E6D"
                     }
                 }
+            }
+
+            Row {
+                id: actionsRow
+                anchors.right: parent.right
+                anchors.rightMargin: px(18)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: px(12)
 
                 Rectangle {
-                    id: resumeBtn
-                    visible: modelData.lastChapterId !== null && modelData.lastChapterId !== undefined
-                    anchors.right: parent.right
-                    anchors.rightMargin: px(20)
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: px(196)
-                    height: px(64)
-                    radius: px(8)
-                    color: "#111111"
-
+                    width: px(124)
+                    height: px(56)
+                    radius: px(10)
+                    color: "#1D7BE0"
                     Text {
                         anchors.centerIn: parent
-                        text: modelData.lastEpisodeNo ? ("Resume Ch. " + modelData.lastEpisodeNo) : "Resume"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(22)
-                        font.bold: true
-                        color: "#ffffff"
-                    }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: {
-                            if (appRoot && modelData.lastChapterId) {
-                                appRoot.openChapter(modelData.lastChapterId, false)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Text {
-                visible: seriesList.count === 0
-                anchors.centerIn: parent
-                text: (appRoot && appRoot.libraryLoading)
-                    ? "Loading comics..."
-                    : (libView.currentTab === "library"
-                        ? "No comics in your library yet. Switch to Catalog to browse."
-                        : "No comics found.")
-                font.family: "Noto Sans"
-                font.pixelSize: px(26)
-                color: "#555555"
-            }
-        }
-
-        // 2. Downloaded offline chapters list
-        ListView {
-            id: downloadedList
-            visible: !libView.showingChapters && libView.currentTab === "downloaded"
-            anchors.fill: parent
-            clip: true
-            spacing: px(16)
-            model: appRoot ? appRoot.cachedChapters : []
-
-            delegate: Rectangle {
-                width: downloadedList.width
-                height: px(108)
-                radius: px(10)
-                color: dlTap.pressed ? "#eeeeee" : "#fafafa"
-
-                MouseArea {
-                    id: dlTap
-                    anchors.fill: parent
-                    onClicked: if (appRoot) appRoot.openChapter(modelData.chapterId, false)
-                }
-
-                Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: px(24)
-                    anchors.right: delBtn.left
-                    anchors.rightMargin: px(16)
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: px(6)
-
-                    Text {
-                        width: parent.width
-                        text: modelData.title || ("Chapter " + modelData.chapterId)
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(28)
-                        font.bold: true
-                        color: "#111111"
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        width: parent.width
-                        text: (modelData.language || "").toUpperCase() + "  ·  Page " + ((modelData.resumeSliceIndex || 0) + 1) + " / " + Math.max(1, modelData.sliceCount || 1) + "  ·  Ready offline"
+                        text: "Read"
                         font.family: "Noto Sans"
                         font.pixelSize: px(21)
-                        color: "#555555"
+                        font.bold: true
+                        color: "#FFFFFF"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: if (appRoot) appRoot.openChapter(modelData.chapterId, false)
                     }
                 }
 
                 Rectangle {
-                    id: delBtn
-                    anchors.right: parent.right
-                    anchors.rightMargin: px(20)
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: px(116)
-                    height: px(58)
-                    radius: px(8)
-                    color: "#ffffff"
-                    border.color: "#111111"
+                    width: px(112)
+                    height: px(56)
+                    radius: px(10)
+                    color: "#FFFFFF"
+                    border.color: "#D94126"
                     border.width: 2
                     Text {
                         anchors.centerIn: parent
                         text: "Remove"
                         font.family: "Noto Sans"
-                        font.pixelSize: px(21)
-                        color: "#111111"
+                        font.pixelSize: px(19)
+                        color: "#D94126"
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -556,111 +477,205 @@ Rectangle {
                     }
                 }
             }
+        }
+    }
 
-            Text {
-                visible: downloadedList.count === 0
-                anchors.centerIn: parent
-                text: "No downloaded chapters yet. Open any chapter on Wi-Fi to cache it offline."
-                font.family: "Noto Sans"
-                font.pixelSize: px(26)
-                color: "#555555"
-                width: parent.width - px(80)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
+    Text {
+        visible: !libView.showingChapters && libView.currentTab === "downloaded" &&
+            (!appRoot || !appRoot.cachedChapters || appRoot.cachedChapters.length === 0)
+        anchors.centerIn: downloadedList
+        text: "No cached chapters yet. Open any comic to start reading instantly."
+        font.family: "Noto Sans"
+        font.pixelSize: px(24)
+        color: "#555E6D"
+    }
+
+    // === SERIES CHAPTERS VIEW ===
+    Item {
+        id: chaptersView
+        visible: libView.showingChapters
+        anchors.fill: parent
+        anchors.topMargin: px(16)
+        anchors.leftMargin: px(40)
+        anchors.rightMargin: px(40)
+        anchors.bottomMargin: px(24)
+
+        Row {
+            id: chapHeader
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: px(76)
+            spacing: px(18)
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: px(134)
+                height: px(58)
+                radius: px(10)
+                color: "#FFFFFF"
+                border.color: "#16181D"
+                border.width: 2
+                Text {
+                    anchors.centerIn: parent
+                    text: "< Comics"
+                    font.family: "Noto Sans"
+                    font.pixelSize: px(21)
+                    font.bold: true
+                    color: "#16181D"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: libView.showingChapters = false
+                }
+            }
+
+            Column {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - px(320)
+                spacing: px(2)
+                Text {
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: (appRoot && appRoot.selectedSeries) ? (appRoot.selectedSeries.title || "") : ""
+                    font.family: "Noto Sans SC"
+                    font.pixelSize: px(28)
+                    font.bold: true
+                    color: "#16181D"
+                }
+                Text {
+                    width: parent.width
+                    elide: Text.ElideRight
+                    visible: !!(appRoot && appRoot.selectedSeries && appRoot.selectedSeries.titleEn && appRoot.selectedSeries.titleEn !== appRoot.selectedSeries.title)
+                    text: (appRoot && appRoot.selectedSeries && appRoot.selectedSeries.titleEn) ? appRoot.selectedSeries.titleEn : ""
+                    font.family: "Noto Sans"
+                    font.pixelSize: px(20)
+                    color: "#555E6D"
+                }
+            }
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: px(150)
+                height: px(56)
+                radius: px(10)
+                color: "#F5F7FA"
+                border.color: "#CBD4E1"
+                border.width: 2
+                Text {
+                    anchors.centerIn: parent
+                    text: (appRoot && appRoot.chapterOrder === "desc") ? "Newest First" : "Oldest First"
+                    font.family: "Noto Sans"
+                    font.pixelSize: px(19)
+                    color: "#16181D"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        if (!appRoot || !appRoot.selectedSeries) return
+                        var nextOrder = appRoot.chapterOrder === "desc" ? "asc" : "desc"
+                        appRoot.requestChapters(appRoot.selectedSeries, nextOrder)
+                    }
+                }
             }
         }
 
-        // 3. Chapters List for selected series
         ListView {
             id: chaptersList
-            visible: libView.showingChapters
-            anchors.fill: parent
+            anchors.top: chapHeader.bottom
+            anchors.topMargin: px(18)
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            spacing: px(12)
             clip: true
-            spacing: px(14)
             model: appRoot ? appRoot.seriesChapters : []
 
             delegate: Rectangle {
                 property bool cached: libView.isChapterCached(modelData.id)
                 width: chaptersList.width
-                height: px(104)
-                radius: px(10)
-                color: chapTap.pressed ? "#eeeeee" : (cached ? "#f3f3f3" : "#fafafa")
+                height: px(90)
+                radius: px(12)
+                color: "#FFFFFF"
+                border.color: cached ? "#1F7A4C" : "#CBD4E1"
+                border.width: 2
 
-                MouseArea {
-                    id: chapTap
-                    anchors.fill: parent
-                    onClicked: if (appRoot) appRoot.openChapter(modelData.id, false)
-                }
-
-                Column {
+                Row {
                     anchors.left: parent.left
-                    anchors.leftMargin: px(24)
-                    anchors.right: chapStatusBadge.left
+                    anchors.leftMargin: px(22)
+                    anchors.right: openChapBtn.left
                     anchors.rightMargin: px(16)
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: px(4)
+                    spacing: px(12)
 
-                    Text {
+                    Column {
                         width: parent.width
-                        text: {
-                            var prefix = modelData.episodeNo ? ("Ch. " + modelData.episodeNo + "  ") : ""
-                            return prefix + (modelData.title || modelData.titleEn || ("Chapter " + modelData.id))
-                        }
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(27)
-                        font.bold: true
-                        color: "#111111"
-                        elide: Text.ElideRight
-                    }
+                        spacing: px(4)
 
-                    Text {
-                        width: parent.width
-                        text: {
-                            var parts = [(modelData.pageCount || 0) + " pages"]
-                            if (modelData.completedAt) {
-                                parts.push("Completed")
-                            } else if (modelData.progress !== null && modelData.progress !== undefined && modelData.progress > 0) {
-                                parts.push("At p. " + (modelData.progress + 1))
+                        Text {
+                            width: parent.width
+                            elide: Text.ElideRight
+                            text: {
+                                var prefix = (modelData.episodeNo !== null && modelData.episodeNo !== undefined)
+                                    ? ("Ch. " + modelData.episodeNo + "  ·  ")
+                                    : ""
+                                return prefix + (modelData.title || modelData.titleEn || ("Chapter " + modelData.id))
                             }
-                            return parts.join("  ·  ")
+                            font.family: "Noto Sans SC"
+                            font.pixelSize: px(24)
+                            font.bold: true
+                            color: "#16181D"
                         }
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(21)
-                        color: "#555555"
+
+                        Text {
+                            text: {
+                                var parts = []
+                                if (modelData.pageCount) parts.push(modelData.pageCount + " pages")
+                                if (modelData.completedAt) parts.push("Completed")
+                                else if (modelData.progress !== null && modelData.progress !== undefined) parts.push("Page " + (modelData.progress + 1))
+                                if (cached) parts.push("Cached")
+                                return parts.join("  ·  ")
+                            }
+                            font.family: "Noto Sans"
+                            font.pixelSize: px(19)
+                            color: cached ? "#1F7A4C" : "#555E6D"
+                        }
                     }
                 }
 
                 Rectangle {
-                    id: chapStatusBadge
+                    id: openChapBtn
                     anchors.right: parent.right
-                    anchors.rightMargin: px(20)
+                    anchors.rightMargin: px(18)
                     anchors.verticalCenter: parent.verticalCenter
-                    width: px(152)
-                    height: px(54)
-                    radius: px(8)
-                    color: cached ? "#111111" : "#ffffff"
-                    border.color: "#111111"
-                    border.width: 2
-
+                    width: px(136)
+                    height: px(56)
+                    radius: px(10)
+                    color: "#1D7BE0"
                     Text {
                         anchors.centerIn: parent
-                        text: cached ? "Read Offline" : "Download"
+                        text: "Read"
                         font.family: "Noto Sans"
                         font.pixelSize: px(21)
-                        font.bold: cached
-                        color: cached ? "#ffffff" : "#111111"
+                        font.bold: true
+                        color: "#FFFFFF"
                     }
                 }
-            }
 
-            Text {
-                visible: chaptersList.count === 0
-                anchors.centerIn: parent
-                text: (appRoot && appRoot.chaptersLoading) ? "Loading chapters..." : "No chapters available."
-                font.family: "Noto Sans"
-                font.pixelSize: px(26)
-                color: "#555555"
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: if (appRoot) appRoot.openChapter(modelData.id, false)
+                }
             }
+        }
+
+        Text {
+            visible: (appRoot && appRoot.chaptersLoading) || !appRoot || !appRoot.seriesChapters || appRoot.seriesChapters.length === 0
+            anchors.centerIn: chaptersList
+            text: (appRoot && appRoot.chaptersLoading) ? "Loading chapters..." : "No chapters available."
+            font.family: "Noto Sans"
+            font.pixelSize: px(25)
+            color: "#555E6D"
         }
     }
 }

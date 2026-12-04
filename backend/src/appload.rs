@@ -6,6 +6,9 @@ use std::os::unix::io::RawFd;
 use std::sync::{Arc, Mutex};
 
 pub const MAX_PACKAGE_SIZE: usize = 10 * 1024 * 1024;
+/// AppLoad enforces a strict MAX_MESSAGE_LENGTH and terminates the connection on
+/// violation. Keeping every outbound message well under 56 KB guarantees zero disconnects.
+pub const MAX_SAFE_OUTBOUND_BYTES: usize = 56 * 1024;
 pub const MSG_SYSTEM_TERMINATE: i32 = -1;
 pub const MSG_SYSTEM_NEW_COORDINATOR: i32 = -2;
 pub const MSG_SYSTEM_LOST_COORDINATOR: i32 = -3;
@@ -182,8 +185,18 @@ impl Drop for AppLoadConnection {
 
 fn send_raw(fd: RawFd, msg_type: i32, contents: &str) -> Result<()> {
     let bytes = contents.as_bytes();
-    if bytes.len() > MAX_PACKAGE_SIZE {
-        bail!("outbound AppLoad payload exceeds MAX_PACKAGE_SIZE");
+    if bytes.len() > MAX_SAFE_OUTBOUND_BYTES {
+        eprintln!(
+            "Refusing to send oversized AppLoad message type={} ({} bytes > {} limit)",
+            msg_type,
+            bytes.len(),
+            MAX_SAFE_OUTBOUND_BYTES
+        );
+        bail!(
+            "outbound AppLoad payload ({} bytes) exceeds safe limit ({})",
+            bytes.len(),
+            MAX_SAFE_OUTBOUND_BYTES
+        );
     }
 
     let header = PacketHeader {

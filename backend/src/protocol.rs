@@ -20,12 +20,14 @@ pub const MSG_IN_START_STUDY_SESSION: i32 = 15;
 pub const MSG_IN_SUBMIT_STUDY_REVIEW: i32 = 16;
 pub const MSG_IN_FETCH_CHARACTER_PRACTICE: i32 = 17;
 pub const MSG_IN_UPDATE_VOCAB_PROFICIENCY: i32 = 18;
+pub const MSG_IN_GET_PAGE: i32 = 19;
+pub const MSG_IN_DOWNLOAD_FULL_CHAPTER: i32 = 20;
 
 // Outbound message types (Backend -> QML)
 pub const MSG_OUT_STATE: i32 = 100;
 pub const MSG_OUT_LIBRARY: i32 = 101;
 pub const MSG_OUT_CHAPTERS: i32 = 102;
-pub const MSG_OUT_CHAPTER_READY: i32 = 103;
+pub const MSG_OUT_CHAPTER_OPENED: i32 = 103;
 pub const MSG_OUT_DOWNLOAD_PROGRESS: i32 = 104;
 pub const MSG_OUT_VOCAB_UPDATED: i32 = 105;
 pub const MSG_OUT_CONTEXT_EXPLANATION: i32 = 106;
@@ -37,6 +39,10 @@ pub const MSG_OUT_STUDY_SESSION: i32 = 111;
 pub const MSG_OUT_REVIEW_ACK: i32 = 112;
 pub const MSG_OUT_CHARACTER_PRACTICE: i32 = 113;
 pub const MSG_OUT_VOCAB_PROFICIENCY_ACK: i32 = 114;
+pub const MSG_OUT_PAGE_READY: i32 = 115;
+pub const MSG_OUT_THUMBNAIL_READY: i32 = 116;
+#[allow(dead_code)]
+pub const MSG_OUT_STYLUS_TOOL: i32 = 117;
 pub const MSG_OUT_ERROR: i32 = 199;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +131,19 @@ pub struct FetchChaptersRequest {
 pub struct OpenChapterRequest {
     pub chapter_id: i64,
     pub force_refresh: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetPageRequest {
+    pub chapter_id: i64,
+    pub page_index: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadFullChapterRequest {
+    pub chapter_id: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -255,6 +274,10 @@ pub struct ComicSeriesSummary {
     pub is_user_upload: bool,
     pub saved: bool,
     pub chapter_count: i64,
+    #[serde(default)]
+    pub thumbnail_path: Option<String>,
+    #[serde(default)]
+    pub thumbnail_file_url: Option<String>,
     pub last_chapter_id: Option<i64>,
     pub last_chapter_title: Option<String>,
     pub last_episode_no: Option<i64>,
@@ -446,16 +469,6 @@ pub struct CachedChapterSummary {
     pub title: String,
     pub language: String,
     pub slice_count: usize,
-    pub resume_slice_index: usize,
-    pub cached_at_epoch_s: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChapterReaderBundle {
-    pub chapter: ComicChapterMeta,
-    pub slices: Vec<ReaderSlice>,
-    pub entries: HashMap<String, ComicDictionaryEntry>,
     pub resume_slice_index: usize,
     pub cached_at_epoch_s: u64,
 }
@@ -669,6 +682,59 @@ pub struct VocabProficiencyAckPayload {
     pub proficiency: i32,
     pub queued_offline: bool,
     pub pending_sync_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedChapterMeta {
+    pub chapter_id: i64,
+    pub series_id: Option<i64>,
+    pub title: String,
+    pub language: String,
+    pub total_pages: usize,
+    pub cached_pages: Vec<usize>,
+    pub resume_page_index: usize,
+    pub cached_at_epoch_s: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterOpenedPayload {
+    pub chapter: ComicChapterMeta,
+    pub total_pages: usize,
+    pub current_page_index: usize,
+    pub cached_page_count: usize,
+    pub is_webtoon: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageReadyPayload {
+    pub chapter_id: i64,
+    pub page_index: usize,
+    pub total_pages: usize,
+    pub cached_page_count: usize,
+    pub slices: Vec<ReaderSlice>,
+    pub entries: HashMap<String, ComicDictionaryEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailReadyPayload {
+    pub series_id: i64,
+    pub file_url: String,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StylusToolPayload {
+    pub tool: String,
+    pub touching: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nx: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ny: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]

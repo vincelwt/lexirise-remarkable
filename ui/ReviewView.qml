@@ -805,6 +805,7 @@ Rectangle {
             // Optional stylus scratchpad
             WritingCanvas {
                 id: reviewPad
+                appRoot: reviewView.appRoot
                 visible: reviewView.scratchpadEnabled
                 width: parent.width
                 height: Math.max(px(260), parent.height - promptBox.height - px(26))

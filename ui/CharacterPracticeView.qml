@@ -12,6 +12,7 @@ Rectangle {
     property bool loading: false
     property bool showTraceGuide: true
     property int penThickness: 5
+    property bool manualEraser: false
 
     function px(v) { return appRoot ? appRoot.px(v) : v }
 
@@ -467,7 +468,28 @@ Rectangle {
             }
 
             Rectangle {
-                width: px(160)
+                width: px(136)
+                height: px(54)
+                radius: px(10)
+                color: charView.manualEraser ? "#D94126" : "#FFFFFF"
+                border.color: charView.manualEraser ? "#D94126" : "#CBD4E1"
+                border.width: 2
+                Text {
+                    anchors.centerIn: parent
+                    text: charView.manualEraser ? "Eraser: On" : "Eraser"
+                    font.family: "Noto Sans"
+                    font.pixelSize: px(20)
+                    font.bold: charView.manualEraser
+                    color: charView.manualEraser ? "#FFFFFF" : "#16181D"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: charView.manualEraser = !charView.manualEraser
+                }
+            }
+
+            Rectangle {
+                width: px(152)
                 height: px(54)
                 radius: px(10)
                 color: "#FFFFFF"
@@ -505,12 +527,14 @@ Rectangle {
                 id: gridRepeater
                 model: 6
                 delegate: WritingCanvas {
+                    appRoot: charView.appRoot
                     width: practiceGrid.cellSize
                     height: practiceGrid.cellSize
                     guideType: "tianzi"
                     ghostText: charView.currentItem() ? charView.currentItem().character : ""
                     showGhost: charView.showTraceGuide && index < 2
                     penWidth: px(charView.penThickness)
+                    manualEraser: charView.manualEraser
                     activeBorder: index === 0
                 }
             }

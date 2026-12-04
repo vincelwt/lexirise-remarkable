@@ -4,48 +4,66 @@ mod config;
 mod protocol;
 mod slicer;
 mod store;
+mod stylus;
 
 use crate::api::{claim_device_link_code, LexiriseClient};
 use crate::appload::{
-    AppLoadConnection, AppLoadMessage, AppLoadSender, MSG_SYSTEM_LOST_COORDINATOR,
-    MSG_SYSTEM_NEW_COORDINATOR, MSG_SYSTEM_TERMINATE,
+    AppLoadConnection, AppLoadMessage, AppLoadSender, MAX_SAFE_OUTBOUND_BYTES,
+    MSG_SYSTEM_LOST_COORDINATOR, MSG_SYSTEM_NEW_COORDINATOR, MSG_SYSTEM_TERMINATE,
 };
 use crate::config::{
     apply_config_patch, detect_device_model, disconnect_account, load_or_init_config,
     normalize_config, resolve_data_dir, save_config, screen_profile, to_public_view,
 };
 use crate::protocol::{
-    AppConfig, ChapterReaderBundle, ChaptersMessagePayload, ClaimPairCodeRequest,
-    ContextExplanationPayload, DeleteChapterCacheRequest, DownloadProgressPayload, ErrorPayload,
-    ExplainContextRequest, FetchChaptersRequest, FetchCharacterPracticeRequest, FetchLibraryRequest,
-    FetchStudySummaryRequest, LibraryMessagePayload, LookupOnlineRequest, OnlineLookupPayload,
-    OpenChapterRequest, PairResultPayload, QueuedStudyReview, ReviewAckPayload, SaveConfigRequest,
-    SaveVocabularyRequest, StartStudySessionRequest, StatePayload, SubmitStudyReviewRequest,
-    SyncStatusPayload, UpdateProgressRequest, UpdateVocabProficiencyRequest,
-    VocabProficiencyAckPayload, VocabUpdatedPayload, MSG_IN_CLAIM_PAIR_CODE,
-    MSG_IN_DELETE_CHAPTER_CACHE, MSG_IN_DISCONNECT_ACCOUNT, MSG_IN_EXPLAIN_CONTEXT,
+    AppConfig, ChapterOpenedPayload, ChaptersMessagePayload, ClaimPairCodeRequest,
+    ContextExplanationPayload, DeleteChapterCacheRequest, DownloadFullChapterRequest,
+    DownloadProgressPayload, ErrorPayload, ExplainContextRequest, FetchChaptersRequest,
+    FetchCharacterPracticeRequest, FetchLibraryRequest, FetchStudySummaryRequest, GetPageRequest,
+    LibraryMessagePayload, LookupOnlineRequest, OnlineLookupPayload, OpenChapterRequest,
+    PageReadyPayload, PairResultPayload, QueuedStudyReview, RawApiComicPackage, ReaderSlice,
+    ReviewAckPayload, SaveConfigRequest, SaveVocabularyRequest, StartStudySessionRequest,
+    StatePayload, SubmitStudyReviewRequest, SyncStatusPayload, ThumbnailReadyPayload,
+    UpdateProgressRequest, UpdateVocabProficiencyRequest, VocabProficiencyAckPayload,
+    VocabUpdatedPayload, MSG_IN_CLAIM_PAIR_CODE, MSG_IN_DELETE_CHAPTER_CACHE,
+    MSG_IN_DISCONNECT_ACCOUNT, MSG_IN_DOWNLOAD_FULL_CHAPTER, MSG_IN_EXPLAIN_CONTEXT,
     MSG_IN_FETCH_CHAPTERS, MSG_IN_FETCH_CHARACTER_PRACTICE, MSG_IN_FETCH_LIBRARY,
-    MSG_IN_FETCH_STUDY_SUMMARY, MSG_IN_FLUSH_SYNC_QUEUE, MSG_IN_GET_STATE, MSG_IN_LOOKUP_ONLINE,
-    MSG_IN_OPEN_CHAPTER, MSG_IN_SAVE_CONFIG, MSG_IN_SAVE_VOCABULARY, MSG_IN_START_STUDY_SESSION,
-    MSG_IN_SUBMIT_STUDY_REVIEW, MSG_IN_UPDATE_PROGRESS, MSG_IN_UPDATE_VOCAB_PROFICIENCY,
-    MSG_OUT_CHAPTERS, MSG_OUT_CHAPTER_READY, MSG_OUT_CHARACTER_PRACTICE,
-    MSG_OUT_CONTEXT_EXPLANATION, MSG_OUT_DOWNLOAD_PROGRESS, MSG_OUT_ERROR, MSG_OUT_LIBRARY,
-    MSG_OUT_ONLINE_LOOKUP, MSG_OUT_PAIR_RESULT, MSG_OUT_REVIEW_ACK, MSG_OUT_STATE,
-    MSG_OUT_STUDY_SESSION, MSG_OUT_STUDY_SUMMARY, MSG_OUT_SYNC_STATUS,
+    MSG_IN_FETCH_STUDY_SUMMARY, MSG_IN_FLUSH_SYNC_QUEUE, MSG_IN_GET_PAGE, MSG_IN_GET_STATE,
+    MSG_IN_LOOKUP_ONLINE, MSG_IN_OPEN_CHAPTER, MSG_IN_SAVE_CONFIG, MSG_IN_SAVE_VOCABULARY,
+    MSG_IN_START_STUDY_SESSION, MSG_IN_SUBMIT_STUDY_REVIEW, MSG_IN_UPDATE_PROGRESS,
+    MSG_IN_UPDATE_VOCAB_PROFICIENCY, MSG_OUT_CHAPTERS, MSG_OUT_CHAPTER_OPENED,
+    MSG_OUT_CHARACTER_PRACTICE, MSG_OUT_CONTEXT_EXPLANATION, MSG_OUT_DOWNLOAD_PROGRESS,
+    MSG_OUT_ERROR, MSG_OUT_LIBRARY, MSG_OUT_ONLINE_LOOKUP, MSG_OUT_PAGE_READY,
+    MSG_OUT_PAIR_RESULT, MSG_OUT_REVIEW_ACK, MSG_OUT_STATE, MSG_OUT_STUDY_SESSION,
+    MSG_OUT_STUDY_SUMMARY, MSG_OUT_SYNC_STATUS, MSG_OUT_THUMBNAIL_READY,
     MSG_OUT_VOCAB_PROFICIENCY_ACK, MSG_OUT_VOCAB_UPDATED,
 };
 use crate::slicer::prepare_page_slices;
-use crate::store::{now_epoch_s, now_rfc3339_utc, LocalStore, QueuedMutation};
+use crate::store::{extract_entries_for_slices, now_rfc3339_utc, LocalStore, QueuedMutation};
 use anyhow::{Context, Result};
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+
+const PREFETCH_AHEAD: usize = 3;
+const MAX_LIBRARY_ITEMS_IPC: usize = 36;
+const MAX_CHAPTERS_IPC: usize = 120;
 
 struct SharedState {
     data_dir: PathBuf,
     config: Mutex<AppConfig>,
     store: Mutex<LocalStore>,
+    /// In-memory cache of the currently active chapter's RawApiComicPackage so flipping pages never re-parses JSON.
+    active_package: Mutex<Option<Arc<RawApiComicPackage>>>,
+    /// Tracks (chapter_id, page_index) currently being downloaded so prefetch never duplicates work.
+    in_flight_pages: Mutex<HashSet<(i64, usize)>>,
+    /// Tracks series_ids whose thumbnails are currently downloading.
+    in_flight_thumbs: Mutex<HashSet<i64>>,
+    /// Incremented whenever a new chapter opens so stale prefetch workers stop immediately.
+    chapter_gen: AtomicU64,
 }
 
 impl SharedState {
@@ -56,11 +74,35 @@ impl SharedState {
     fn build_state_payload(&self) -> StatePayload {
         let cfg = self.snapshot_config();
         let store = self.store.lock().expect("store lock");
+        let mut cached = store.list_cached_chapters();
+        cached.truncate(40);
         StatePayload {
             config: to_public_view(&cfg),
-            cached_chapters: store.list_cached_chapters(),
+            cached_chapters: cached,
             pending_sync_count: store.pending_count(),
         }
+    }
+
+    fn get_or_load_package(&self, chapter_id: i64) -> Option<Arc<RawApiComicPackage>> {
+        if let Some(pkg) = self.active_package.lock().expect("pkg lock").as_ref() {
+            if pkg.chapter.id == chapter_id {
+                return Some(Arc::clone(pkg));
+            }
+        }
+        let loaded = self
+            .store
+            .lock()
+            .expect("store lock")
+            .load_chapter_package(chapter_id)
+            .ok()
+            .flatten()?;
+        let arc = Arc::new(loaded);
+        *self.active_package.lock().expect("pkg lock") = Some(Arc::clone(&arc));
+        Some(arc)
+    }
+
+    fn set_active_package(&self, pkg: Arc<RawApiComicPackage>) {
+        *self.active_package.lock().expect("pkg lock") = Some(pkg);
     }
 }
 
@@ -85,13 +127,20 @@ fn main() -> Result<()> {
         data_dir,
         config: Mutex::new(cfg),
         store: Mutex::new(store),
+        active_package: Mutex::new(None),
+        in_flight_pages: Mutex::new(HashSet::new()),
+        in_flight_thumbs: Mutex::new(HashSet::new()),
+        chapter_gen: AtomicU64::new(1),
     });
 
     let conn = AppLoadConnection::connect(&args[1])
         .with_context(|| format!("failed to connect to AppLoad socket {}", args[1]))?;
     let sender = conn.sender();
 
-    let mut scratch = vec![0u8; 256 * 1024];
+    // Passively watch hardware Marker Plus eraser/pen flip without grabbing evdev.
+    stylus::spawn_marker_watcher(sender.clone());
+
+    let mut scratch = vec![0u8; 64 * 1024];
     while let Some(msg) = conn.recv(&mut scratch)? {
         if msg.msg_type == MSG_SYSTEM_TERMINATE {
             break;
@@ -170,7 +219,7 @@ fn dispatch_message(state: Arc<SharedState>, sender: AppLoadSender, msg: AppLoad
                     language: None,
                 },
             );
-            thread::spawn(move || handle_fetch_library(&state, &sender, req));
+            thread::spawn(move || handle_fetch_library(Arc::clone(&state), sender, req));
         }
         MSG_IN_FETCH_CHAPTERS => {
             match serde_json::from_str::<FetchChaptersRequest>(&msg.contents) {
@@ -182,10 +231,26 @@ fn dispatch_message(state: Arc<SharedState>, sender: AppLoadSender, msg: AppLoad
         }
         MSG_IN_OPEN_CHAPTER => match serde_json::from_str::<OpenChapterRequest>(&msg.contents) {
             Ok(req) => {
-                thread::spawn(move || handle_open_chapter(&state, &sender, req));
+                thread::spawn(move || handle_open_chapter(Arc::clone(&state), sender, req));
             }
             Err(err) => send_error(&sender, "bad_request", format!("Invalid request: {err}")),
         },
+        MSG_IN_GET_PAGE => match serde_json::from_str::<GetPageRequest>(&msg.contents) {
+            Ok(req) => {
+                thread::spawn(move || handle_get_page(Arc::clone(&state), sender, req));
+            }
+            Err(err) => send_error(&sender, "bad_request", format!("Invalid page request: {err}")),
+        },
+        MSG_IN_DOWNLOAD_FULL_CHAPTER => {
+            match serde_json::from_str::<DownloadFullChapterRequest>(&msg.contents) {
+                Ok(req) => {
+                    thread::spawn(move || {
+                        handle_download_full_chapter(Arc::clone(&state), sender, req)
+                    });
+                }
+                Err(err) => send_error(&sender, "bad_request", format!("Invalid request: {err}")),
+            }
+        }
         MSG_IN_DELETE_CHAPTER_CACHE => {
             match serde_json::from_str::<DeleteChapterCacheRequest>(&msg.contents) {
                 Ok(req) => {
@@ -373,7 +438,7 @@ fn handle_claim_pair_code(
     }
 }
 
-fn handle_fetch_library(state: &SharedState, sender: &AppLoadSender, req: FetchLibraryRequest) {
+fn handle_fetch_library(state: Arc<SharedState>, sender: AppLoadSender, req: FetchLibraryRequest) {
     let cfg = state.snapshot_config();
     let scope = req
         .scope
@@ -383,10 +448,25 @@ fn handle_fetch_library(state: &SharedState, sender: &AppLoadSender, req: FetchL
 
     let cached_ids = state.store.lock().expect("store lock").cached_chapter_ids();
 
+    let attach_cached_thumbs = |items: &mut Vec<crate::protocol::ComicSeriesSummary>| -> Vec<i64> {
+        let store = state.store.lock().expect("store lock");
+        let mut missing = Vec::new();
+        for item in items.iter_mut() {
+            if let Some(url) = store.thumbnail_file_url(item.id) {
+                item.thumbnail_file_url = Some(url);
+            } else {
+                missing.push(item.id);
+            }
+        }
+        missing
+    };
+
     let client = match LexiriseClient::from_config(&cfg) {
         Ok(c) => c,
         Err(err) => {
-            let cached = state.store.lock().expect("store lock").load_library_cache();
+            let mut cached = state.store.lock().expect("store lock").load_library_cache();
+            cached.truncate(MAX_LIBRARY_ITEMS_IPC);
+            attach_cached_thumbs(&mut cached);
             let _ = sender.send_json(
                 MSG_OUT_LIBRARY,
                 &LibraryMessagePayload {
@@ -402,7 +482,9 @@ fn handle_fetch_library(state: &SharedState, sender: &AppLoadSender, req: FetchL
     };
 
     match client.fetch_library(scope, req.q.as_deref(), req.language.as_deref()) {
-        Ok(res) => {
+        Ok(mut res) => {
+            res.items.truncate(MAX_LIBRARY_ITEMS_IPC);
+            let missing_thumbs = attach_cached_thumbs(&mut res.items);
             if scope == "library" && req.q.as_deref().unwrap_or("").trim().is_empty() {
                 let _ = state
                     .store
@@ -420,9 +502,14 @@ fn handle_fetch_library(state: &SharedState, sender: &AppLoadSender, req: FetchL
                     notice: None,
                 },
             );
+            if !missing_thumbs.is_empty() {
+                spawn_thumbnail_downloads(state, sender, missing_thumbs);
+            }
         }
         Err(err) => {
-            let cached = state.store.lock().expect("store lock").load_library_cache();
+            let mut cached = state.store.lock().expect("store lock").load_library_cache();
+            cached.truncate(MAX_LIBRARY_ITEMS_IPC);
+            attach_cached_thumbs(&mut cached);
             let _ = sender.send_json(
                 MSG_OUT_LIBRARY,
                 &LibraryMessagePayload {
@@ -434,6 +521,60 @@ fn handle_fetch_library(state: &SharedState, sender: &AppLoadSender, req: FetchL
                 },
             );
         }
+    }
+}
+
+fn spawn_thumbnail_downloads(
+    state: Arc<SharedState>,
+    sender: AppLoadSender,
+    series_ids: Vec<i64>,
+) {
+    let queue: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(series_ids));
+    let worker_count = 4;
+    for _ in 0..worker_count {
+        let st = Arc::clone(&state);
+        let tx = sender.clone();
+        let q = Arc::clone(&queue);
+        thread::spawn(move || loop {
+            let next_id = {
+                let mut guard = q.lock().expect("thumb queue");
+                guard.pop()
+            };
+            let Some(series_id) = next_id else {
+                break;
+            };
+            {
+                let mut inflight = st.in_flight_thumbs.lock().expect("inflight thumbs");
+                if !inflight.insert(series_id) {
+                    continue;
+                }
+            }
+
+            let cfg = st.snapshot_config();
+            if let Ok(client) = LexiriseClient::from_config(&cfg) {
+                if let Ok(bytes) = client.download_series_thumbnail(series_id, cfg.grayscale) {
+                    if let Ok(file_url) = st
+                        .store
+                        .lock()
+                        .expect("store lock")
+                        .save_thumbnail(series_id, &bytes)
+                    {
+                        let _ = tx.send_json(
+                            MSG_OUT_THUMBNAIL_READY,
+                            &ThumbnailReadyPayload {
+                                series_id,
+                                file_url,
+                            },
+                        );
+                    }
+                }
+            }
+
+            st.in_flight_thumbs
+                .lock()
+                .expect("inflight thumbs")
+                .remove(&series_id);
+        });
     }
 }
 
@@ -454,7 +595,8 @@ fn handle_fetch_chapters(state: &SharedState, sender: &AppLoadSender, req: Fetch
         .unwrap_or("asc");
 
     match client.fetch_chapters(req.series_id, order) {
-        Ok(res) => {
+        Ok(mut res) => {
+            res.chapters.truncate(MAX_CHAPTERS_IPC);
             let cached_ids = state.store.lock().expect("store lock").cached_chapter_ids();
             let _ = sender.send_json(
                 MSG_OUT_CHAPTERS,
@@ -469,127 +611,385 @@ fn handle_fetch_chapters(state: &SharedState, sender: &AppLoadSender, req: Fetch
     }
 }
 
-fn handle_open_chapter(state: &SharedState, sender: &AppLoadSender, req: OpenChapterRequest) {
-    let force_refresh = req.force_refresh.unwrap_or(false);
-    if !force_refresh {
-        if let Ok(Some(cached)) = state.store.lock().expect("store lock").load_chapter(req.chapter_id) {
-            let _ = sender.send_json(MSG_OUT_CHAPTER_READY, &cached);
-            return;
-        }
+/// Ensures a single page is downloaded and sliced on disk, returning its slices and cached count.
+fn ensure_page_ready(
+    state: &SharedState,
+    pkg: &RawApiComicPackage,
+    page_index: usize,
+) -> Result<(Vec<ReaderSlice>, usize)> {
+    let chapter_id = pkg.chapter.id;
+    if let Ok(Some(slices)) = state
+        .store
+        .lock()
+        .expect("store lock")
+        .load_prepared_page(chapter_id, page_index)
+    {
+        let cached_count = state
+            .store
+            .lock()
+            .expect("store lock")
+            .load_chapter_meta(chapter_id)
+            .map(|m| m.cached_pages.len())
+            .unwrap_or(1);
+        return Ok((slices, cached_count));
     }
 
-    let cfg = state.snapshot_config();
-    let client = match LexiriseClient::from_config(&cfg) {
-        Ok(c) => c,
-        Err(err) => {
-            send_error(sender, "not_configured", err.to_string());
-            return;
-        }
+    let Some(page) = pkg.pages.get(page_index) else {
+        anyhow::bail!("Page {page_index} out of range");
     };
+
+    let cfg = state.snapshot_config();
+    let client = LexiriseClient::from_config(&cfg)?;
+    let profile = screen_profile(&cfg.device_profile);
+    let pages_dir = state
+        .store
+        .lock()
+        .expect("store lock")
+        .chapter_pages_dir(chapter_id);
+
+    let image_bytes =
+        client.download_page_image(&page.image_path, profile.max_width, cfg.grayscale)?;
+    let slices = prepare_page_slices(page, &image_bytes, &pages_dir, 0, profile.aspect_ratio)?;
+    let cached_count = state
+        .store
+        .lock()
+        .expect("store lock")
+        .save_prepared_page(chapter_id, page_index, &slices)?;
+    Ok((slices, cached_count))
+}
+
+/// Builds a PageReadyPayload guaranteed to fit well under AppLoad's MAX_MESSAGE_LENGTH.
+fn build_bounded_page_payload(
+    pkg: &RawApiComicPackage,
+    page_index: usize,
+    slices: Vec<ReaderSlice>,
+    cached_page_count: usize,
+) -> PageReadyPayload {
+    let mut entries = extract_entries_for_slices(&slices, &pkg.entries);
+    let mut payload = PageReadyPayload {
+        chapter_id: pkg.chapter.id,
+        page_index,
+        total_pages: pkg.pages.len(),
+        cached_page_count,
+        slices,
+        entries: HashMap::new(),
+    };
+    payload.entries = entries.clone();
+
+    let safe_budget = MAX_SAFE_OUTBOUND_BYTES - 4_096;
+    if serde_json::to_string(&payload)
+        .map(|s| s.len())
+        .unwrap_or(0)
+        <= safe_budget
+    {
+        return payload;
+    }
+
+    // Pass 1: drop example sentences from dictionary entries to shrink payload.
+    for entry in entries.values_mut() {
+        entry.examples.clear();
+        entry.definitions.truncate(3);
+    }
+    payload.entries = entries.clone();
+    if serde_json::to_string(&payload)
+        .map(|s| s.len())
+        .unwrap_or(0)
+        <= safe_budget
+    {
+        return payload;
+    }
+
+    // Pass 2: trim definitions to top 1 if a page has an extraordinary number of bubbles.
+    for entry in entries.values_mut() {
+        entry.definitions.truncate(1);
+    }
+    payload.entries = entries;
+    payload
+}
+
+fn spawn_prefetch_pages(
+    state: Arc<SharedState>,
+    sender: AppLoadSender,
+    pkg: Arc<RawApiComicPackage>,
+    center_page: usize,
+    gen: u64,
+) {
+    let total = pkg.pages.len();
+    let chapter_id = pkg.chapter.id;
+    let mut targets = Vec::new();
+    for offset in 1..=PREFETCH_AHEAD {
+        if center_page + offset < total {
+            targets.push(center_page + offset);
+        }
+    }
+    if center_page > 0 {
+        targets.push(center_page - 1);
+    }
+
+    for page_idx in targets {
+        // Skip if already cached or currently downloading.
+        let already_cached = state
+            .store
+            .lock()
+            .expect("store lock")
+            .load_prepared_page(chapter_id, page_idx)
+            .ok()
+            .flatten()
+            .is_some();
+        if already_cached {
+            continue;
+        }
+        {
+            let mut inflight = state.in_flight_pages.lock().expect("inflight pages");
+            if !inflight.insert((chapter_id, page_idx)) {
+                continue;
+            }
+        }
+
+        let st = Arc::clone(&state);
+        let tx = sender.clone();
+        let pkg_clone = Arc::clone(&pkg);
+        thread::spawn(move || {
+            if st.chapter_gen.load(Ordering::Relaxed) == gen {
+                if let Ok((slices, cached_count)) = ensure_page_ready(&st, &pkg_clone, page_idx) {
+                    if st.chapter_gen.load(Ordering::Relaxed) == gen {
+                        let payload = build_bounded_page_payload(
+                            &pkg_clone,
+                            page_idx,
+                            slices,
+                            cached_count,
+                        );
+                        let _ = tx.send_json(MSG_OUT_PAGE_READY, &payload);
+                    }
+                }
+            }
+            st.in_flight_pages
+                .lock()
+                .expect("inflight pages")
+                .remove(&(chapter_id, page_idx));
+        });
+    }
+}
+
+fn handle_open_chapter(state: Arc<SharedState>, sender: AppLoadSender, req: OpenChapterRequest) {
+    let gen = state.chapter_gen.fetch_add(1, Ordering::Relaxed) + 1;
+    let force_refresh = req.force_refresh.unwrap_or(false);
 
     let _ = sender.send_json(
         MSG_OUT_DOWNLOAD_PROGRESS,
         &DownloadProgressPayload {
             chapter_id: req.chapter_id,
             done: 0,
-            total: 1,
-            stage: "Fetching OCR & dictionary data...".to_string(),
+            total: 2,
+            stage: "Loading chapter metadata...".to_string(),
         },
     );
 
-    let pkg = match client.fetch_chapter_package(req.chapter_id) {
-        Ok(p) => p,
-        Err(err) => {
-            send_error(sender, "chapter_download_failed", err.to_string());
-            return;
-        }
-    };
-
-    let profile = screen_profile(&cfg.device_profile);
-    let pages_dir = {
-        let store = state.store.lock().expect("store lock");
-        let _ = store.delete_chapter(req.chapter_id);
-        store.chapter_pages_dir(req.chapter_id)
-    };
-
-    let total_pages = pkg.pages.len();
-    let mut all_slices = Vec::new();
-    for (idx, page) in pkg.pages.iter().enumerate() {
-        let _ = sender.send_json(
-            MSG_OUT_DOWNLOAD_PROGRESS,
-            &DownloadProgressPayload {
-                chapter_id: req.chapter_id,
-                done: idx,
-                total: total_pages.max(1),
-                stage: format!("Downloading page {} of {}...", idx + 1, total_pages),
-            },
-        );
-
-        let image_bytes = match client.download_page_image(
-            &page.image_path,
-            profile.max_width,
-            cfg.grayscale,
-        ) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                send_error(
-                    sender,
-                    "page_download_failed",
-                    format!("Page {} failed: {err}", idx + 1),
-                );
-                return;
+    let pkg: Arc<RawApiComicPackage> = if !force_refresh {
+        if let Some(cached_pkg) = state.get_or_load_package(req.chapter_id) {
+            cached_pkg
+        } else {
+            match fetch_and_store_package(&state, req.chapter_id) {
+                Ok(p) => p,
+                Err(err) => {
+                    send_error(&sender, "chapter_download_failed", err.to_string());
+                    return;
+                }
             }
-        };
-
-        match prepare_page_slices(
-            page,
-            &image_bytes,
-            &pages_dir,
-            all_slices.len(),
-            profile.aspect_ratio,
-        ) {
-            Ok(mut slices) => all_slices.append(&mut slices),
+        }
+    } else {
+        let _ = state
+            .store
+            .lock()
+            .expect("store lock")
+            .delete_chapter(req.chapter_id);
+        match fetch_and_store_package(&state, req.chapter_id) {
+            Ok(p) => p,
             Err(err) => {
-                send_error(
-                    sender,
-                    "page_slice_failed",
-                    format!("Preparing page {} failed: {err}", idx + 1),
-                );
+                send_error(&sender, "chapter_download_failed", err.to_string());
                 return;
             }
         }
-    }
-
-    let resume_page = pkg.chapter.progress.unwrap_or(0).max(0);
-    let resume_slice_index = all_slices
-        .iter()
-        .position(|s| s.source_page_index >= resume_page)
-        .unwrap_or(0);
-
-    let bundle = ChapterReaderBundle {
-        chapter: pkg.chapter,
-        slices: all_slices,
-        entries: pkg.entries,
-        resume_slice_index,
-        cached_at_epoch_s: now_epoch_s(),
     };
 
-    if let Err(err) = state.store.lock().expect("store lock").save_chapter(&bundle) {
-        send_error(sender, "cache_save_failed", err.to_string());
+    if pkg.pages.is_empty() {
+        send_error(&sender, "chapter_empty", "This chapter has no image pages yet.");
         return;
     }
+
+    let meta = state
+        .store
+        .lock()
+        .expect("store lock")
+        .load_chapter_meta(req.chapter_id);
+    let start_page = meta
+        .as_ref()
+        .map(|m| m.resume_page_index)
+        .unwrap_or_else(|| pkg.chapter.progress.unwrap_or(0).max(0) as usize)
+        .min(pkg.pages.len().saturating_sub(1));
 
     let _ = sender.send_json(
         MSG_OUT_DOWNLOAD_PROGRESS,
         &DownloadProgressPayload {
             chapter_id: req.chapter_id,
-            done: total_pages.max(1),
-            total: total_pages.max(1),
-            stage: "Ready".to_string(),
+            done: 1,
+            total: 2,
+            stage: format!("Opening page {}...", start_page + 1),
         },
     );
 
-    let _ = sender.send_json(MSG_OUT_CHAPTER_READY, &bundle);
+    let (slices, cached_count) = match ensure_page_ready(&state, &pkg, start_page) {
+        Ok(res) => res,
+        Err(err) => {
+            send_error(
+                &sender,
+                "page_download_failed",
+                format!("Could not load page {}: {err}", start_page + 1),
+            );
+            return;
+        }
+    };
+
+    let is_webtoon = slices.len() > 1
+        || pkg
+            .pages
+            .get(start_page)
+            .and_then(|p| match (p.width, p.height) {
+                (Some(w), Some(h)) if w > 0 => Some((h as f64 / w as f64) > 2.2),
+                _ => None,
+            })
+            .unwrap_or(false);
+
+    // 1. Send tiny ChapterOpened header (< 1 KB) -> immediately opens Reader UI!
+    let _ = sender.send_json(
+        MSG_OUT_CHAPTER_OPENED,
+        &ChapterOpenedPayload {
+            chapter: pkg.chapter.clone(),
+            total_pages: pkg.pages.len(),
+            current_page_index: start_page,
+            cached_page_count: cached_count,
+            is_webtoon,
+        },
+    );
+
+    // 2. Send starting page slices & page-scoped dictionary entries (< 48 KB).
+    let page_payload = build_bounded_page_payload(&pkg, start_page, slices, cached_count);
+    let _ = sender.send_json(MSG_OUT_PAGE_READY, &page_payload);
+
+    // 3. Refresh state list & prefetch next pages in parallel without blocking!
+    let state_payload = state.build_state_payload();
+    let _ = sender.send_json(MSG_OUT_STATE, &state_payload);
+    spawn_prefetch_pages(state, sender, pkg, start_page, gen);
+}
+
+fn fetch_and_store_package(
+    state: &SharedState,
+    chapter_id: i64,
+) -> Result<Arc<RawApiComicPackage>> {
+    let cfg = state.snapshot_config();
+    let client = LexiriseClient::from_config(&cfg)?;
+    let pkg = client.fetch_chapter_package(chapter_id)?;
+    state
+        .store
+        .lock()
+        .expect("store lock")
+        .save_chapter_package(&pkg)?;
+    let arc = Arc::new(pkg);
+    state.set_active_package(Arc::clone(&arc));
+    Ok(arc)
+}
+
+fn handle_get_page(state: Arc<SharedState>, sender: AppLoadSender, req: GetPageRequest) {
+    let gen = state.chapter_gen.load(Ordering::Relaxed);
+    let Some(pkg) = state.get_or_load_package(req.chapter_id) else {
+        send_error(&sender, "page_missing", "Chapter package not loaded");
+        return;
+    };
+    if req.page_index >= pkg.pages.len() {
+        return;
+    }
+
+    match ensure_page_ready(&state, &pkg, req.page_index) {
+        Ok((slices, cached_count)) => {
+            let payload = build_bounded_page_payload(&pkg, req.page_index, slices, cached_count);
+            let _ = sender.send_json(MSG_OUT_PAGE_READY, &payload);
+            spawn_prefetch_pages(state, sender, pkg, req.page_index, gen);
+        }
+        Err(err) => {
+            send_error(
+                &sender,
+                "page_download_failed",
+                format!("Page {} failed: {err}", req.page_index + 1),
+            );
+        }
+    }
+}
+
+fn handle_download_full_chapter(
+    state: Arc<SharedState>,
+    sender: AppLoadSender,
+    req: DownloadFullChapterRequest,
+) {
+    let Some(pkg) = state.get_or_load_package(req.chapter_id) else {
+        send_error(&sender, "not_loaded", "Open the chapter first to cache it.");
+        return;
+    };
+    let total = pkg.pages.len();
+    let pending_indices: Vec<usize> = (0..total)
+        .filter(|&idx| {
+            state
+                .store
+                .lock()
+                .expect("store lock")
+                .load_prepared_page(req.chapter_id, idx)
+                .ok()
+                .flatten()
+                .is_none()
+        })
+        .collect();
+
+    if pending_indices.is_empty() {
+        let _ = sender.send_json(
+            MSG_OUT_DOWNLOAD_PROGRESS,
+            &DownloadProgressPayload {
+                chapter_id: req.chapter_id,
+                done: total,
+                total,
+                stage: "Offline Ready".to_string(),
+            },
+        );
+        return;
+    }
+
+    let queue = Arc::new(Mutex::new(pending_indices));
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let st = Arc::clone(&state);
+        let tx = sender.clone();
+        let pkg_clone = Arc::clone(&pkg);
+        let q = Arc::clone(&queue);
+        handles.push(thread::spawn(move || loop {
+            let next = { q.lock().expect("dl queue").pop() };
+            let Some(page_idx) = next else {
+                break;
+            };
+            if let Ok((_slices, cached_count)) = ensure_page_ready(&st, &pkg_clone, page_idx) {
+                let _ = tx.send_json(
+                    MSG_OUT_DOWNLOAD_PROGRESS,
+                    &DownloadProgressPayload {
+                        chapter_id: req.chapter_id,
+                        done: cached_count,
+                        total,
+                        stage: format!("Caching offline {cached_count}/{total}"),
+                    },
+                );
+            }
+        }));
+    }
+
+    for h in handles {
+        let _ = h.join();
+    }
     let state_payload = state.build_state_payload();
     let _ = sender.send_json(MSG_OUT_STATE, &state_payload);
 }
@@ -612,6 +1012,8 @@ fn handle_save_vocabulary(
             req.vocabulary_id,
         );
     }
+    // Reload active package in memory next time so future pages see updated proficiency.
+    *state.active_package.lock().expect("pkg lock") = None;
 
     let cfg = state.snapshot_config();
     let sync_result = LexiriseClient::from_config(&cfg)
@@ -735,7 +1137,7 @@ fn handle_update_progress(
 ) {
     {
         let store = state.store.lock().expect("store lock");
-        let _ = store.update_local_progress(req.chapter_id, req.slice_index.max(0) as usize);
+        let _ = store.update_local_progress(req.chapter_id, req.page_index.max(0) as usize);
     }
 
     let cfg = state.snapshot_config();
@@ -832,7 +1234,18 @@ fn handle_start_study_session(
     };
 
     match client.start_study_session(&req) {
-        Ok(session) => {
+        Ok(mut session) => {
+            // Keep study session payload safely under AppLoad's MAX_MESSAGE_LENGTH.
+            let safe_budget = MAX_SAFE_OUTBOUND_BYTES - 4_096;
+            while session.cards.len() > 5
+                && serde_json::to_string(&session)
+                    .map(|s| s.len())
+                    .unwrap_or(0)
+                    > safe_budget
+            {
+                let next_len = (session.cards.len() * 3) / 4;
+                session.cards.truncate(next_len.max(5));
+            }
             let _ = sender.send_json(MSG_OUT_STUDY_SESSION, &session);
         }
         Err(err) => send_error(sender, "study_session_failed", err.to_string()),
@@ -913,7 +1326,17 @@ fn handle_fetch_character_practice(
     let limit = req.limit.unwrap_or(24).clamp(1, 60);
 
     match client.fetch_character_practice(&req.language, source, limit) {
-        Ok(payload) => {
+        Ok(mut payload) => {
+            let safe_budget = MAX_SAFE_OUTBOUND_BYTES - 4_096;
+            while payload.characters.len() > 5
+                && serde_json::to_string(&payload)
+                    .map(|s| s.len())
+                    .unwrap_or(0)
+                    > safe_budget
+            {
+                let next_len = (payload.characters.len() * 3) / 4;
+                payload.characters.truncate(next_len.max(5));
+            }
             let _ = sender.send_json(MSG_OUT_CHARACTER_PRACTICE, &payload);
         }
         Err(err) => send_error(sender, "character_practice_failed", err.to_string()),

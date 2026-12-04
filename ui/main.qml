@@ -14,8 +14,8 @@ Rectangle {
         }
     }
 
-    // Proportional UI scale across Paper Pro (1620), rM2 (1404), and Move (954)
-    readonly property real uiScale: Math.max(0.66, Math.min(1.12, width / 1440.0))
+    // Scale from shortest side so landscape rotation never overscales UI chrome
+    readonly property real uiScale: Math.max(0.66, Math.min(1.12, Math.min(width, height) / 1440.0))
     function px(v) { return Math.round(v * uiScale) }
 
     // Inbound message constants (QML -> Backend)
@@ -37,10 +37,16 @@ Rectangle {
     readonly property int msgSubmitStudyReview: 16
     readonly property int msgFetchCharacterPractice: 17
     readonly property int msgUpdateVocabProficiency: 18
+    readonly property int msgGetPage: 19
+    readonly property int msgDownloadFullChapter: 20
 
     // Active screen when paired: "library" | "review" | "characters" | "words" | "reader" | "settings"
     property string activeScreen: "library"
     property bool stateLoaded: false
+
+    // Hardware Marker tool state updated passively from kernel evdev ("pen" | "eraser")
+    property string stylusTool: "pen"
+    signal hardwareErasePoint(real nx, real ny)
 
     // App state from backend
     property var config: ({
@@ -62,12 +68,14 @@ Rectangle {
     readonly property bool isPaired: !!(config && config.hasApiKey)
     readonly property bool showTopBar: isPaired && activeScreen !== "reader" && activeScreen !== "settings"
 
-    // Library state
+    // Library state + cached cover thumbnails map
     property string libraryScope: "library"
     property var libraryItems: []
     property bool libraryLoading: false
     property bool libraryOfflineOnly: false
     property string libraryNotice: ""
+    property var thumbnailsBySeries: ({})
+    property int thumbnailRevision: 0
 
     // Selected series & chapters
     property var selectedSeries: null
@@ -75,17 +83,19 @@ Rectangle {
     property bool chaptersLoading: false
     property string chapterOrder: "asc"
 
-    // Download & banner status
-    property bool downloadActive: false
-    property int downloadChapterId: -1
-    property int downloadDone: 0
-    property int downloadTotal: 1
-    property string downloadStage: ""
+    // Brief opening modal (only until page 0 lands, ~1s)
+    property bool openingChapter: false
+    property string openingStage: ""
     property string statusBanner: ""
     property bool statusIsError: false
 
-    // Active comic chapter reader bundle
-    property var activeBundle: null
+    // Streaming comic chapter reader state (kept tiny per page!)
+    property var activeChapter: null
+    property int activeTotalPages: 0
+    property int activeCachedPageCount: 0
+    property bool activeIsWebtoon: false
+    property var loadedPages: ({})
+    property int pageRevision: 0
     property int vocabRevision: 0
 
     // Lookup transient results (forwarded to LookupSheet)
@@ -117,44 +127,49 @@ Rectangle {
     }
 
     function applyLocalVocabUpdate(payload) {
-        if (!activeBundle || !activeBundle.chapter || activeBundle.chapter.id !== payload.chapterId) {
+        if (!activeChapter || activeChapter.id !== payload.chapterId || !loadedPages) {
             return
         }
         var targetEntryId = payload.entryId
         var targetLemmaId = payload.lemmaEntryId
-        var slices = activeBundle.slices || []
-        for (var si = 0; si < slices.length; si++) {
-            var bubbles = slices[si].bubbles || []
-            for (var bi = 0; bi < bubbles.length; bi++) {
-                var tokens = bubbles[bi].tokens || []
-                for (var ti = 0; ti < tokens.length; ti++) {
-                    var tok = tokens[ti]
-                    var matchId =
-                        (targetEntryId !== null && targetEntryId !== undefined && (tok.entryId === targetEntryId || tok.lemmaEntryId === targetEntryId)) ||
-                        (targetLemmaId !== null && targetLemmaId !== undefined && (tok.entryId === targetLemmaId || tok.lemmaEntryId === targetLemmaId))
-                    var matchSurface = (targetEntryId === null || targetEntryId === undefined) &&
-                        (targetLemmaId === null || targetLemmaId === undefined) &&
-                        tok.surface === payload.surface
-                    if (matchId || matchSurface) {
-                        tok.proficiency = payload.proficiency
-                        if (payload.vocabularyId !== null && payload.vocabularyId !== undefined) {
-                            tok.vocabularyId = payload.vocabularyId
+        var keys = Object.keys(loadedPages)
+        for (var k = 0; k < keys.length; k++) {
+            var pd = loadedPages[keys[k]]
+            if (!pd) continue
+            var slices = pd.slices || []
+            for (var si = 0; si < slices.length; si++) {
+                var bubbles = slices[si].bubbles || []
+                for (var bi = 0; bi < bubbles.length; bi++) {
+                    var tokens = bubbles[bi].tokens || []
+                    for (var ti = 0; ti < tokens.length; ti++) {
+                        var tok = tokens[ti]
+                        var matchId =
+                            (targetEntryId !== null && targetEntryId !== undefined && (tok.entryId === targetEntryId || tok.lemmaEntryId === targetEntryId)) ||
+                            (targetLemmaId !== null && targetLemmaId !== undefined && (tok.entryId === targetLemmaId || tok.lemmaEntryId === targetLemmaId))
+                        var matchSurface = (targetEntryId === null || targetEntryId === undefined) &&
+                            (targetLemmaId === null || targetLemmaId === undefined) &&
+                            tok.surface === payload.surface
+                        if (matchId || matchSurface) {
+                            tok.proficiency = payload.proficiency
+                            if (payload.vocabularyId !== null && payload.vocabularyId !== undefined) {
+                                tok.vocabularyId = payload.vocabularyId
+                            }
                         }
                     }
                 }
             }
-        }
-        if (activeBundle.entries) {
-            if (targetEntryId !== null && targetEntryId !== undefined && activeBundle.entries[String(targetEntryId)]) {
-                activeBundle.entries[String(targetEntryId)].proficiency = payload.proficiency
-                if (payload.vocabularyId !== null && payload.vocabularyId !== undefined) {
-                    activeBundle.entries[String(targetEntryId)].vocabularyId = payload.vocabularyId
+            if (pd.entries) {
+                if (targetEntryId !== null && targetEntryId !== undefined && pd.entries[String(targetEntryId)]) {
+                    pd.entries[String(targetEntryId)].proficiency = payload.proficiency
+                    if (payload.vocabularyId !== null && payload.vocabularyId !== undefined) {
+                        pd.entries[String(targetEntryId)].vocabularyId = payload.vocabularyId
+                    }
                 }
-            }
-            if (targetLemmaId !== null && targetLemmaId !== undefined && activeBundle.entries[String(targetLemmaId)]) {
-                activeBundle.entries[String(targetLemmaId)].proficiency = payload.proficiency
-                if (payload.vocabularyId !== null && payload.vocabularyId !== undefined) {
-                    activeBundle.entries[String(targetLemmaId)].vocabularyId = payload.vocabularyId
+                if (targetLemmaId !== null && targetLemmaId !== undefined && pd.entries[String(targetLemmaId)]) {
+                    pd.entries[String(targetLemmaId)].proficiency = payload.proficiency
+                    if (payload.vocabularyId !== null && payload.vocabularyId !== undefined) {
+                        pd.entries[String(targetLemmaId)].vocabularyId = payload.vocabularyId
+                    }
                 }
             }
         }
@@ -169,7 +184,8 @@ Rectangle {
 
     function disconnectAccount() {
         send(msgDisconnectAccount, {})
-        activeBundle = null
+        activeChapter = null
+        loadedPages = ({})
         libraryItems = []
         activeScreen = "library"
     }
@@ -197,15 +213,25 @@ Rectangle {
     }
 
     function openChapter(chapterId, forceRefresh) {
-        downloadActive = true
-        downloadChapterId = chapterId
-        downloadDone = 0
-        downloadTotal = 1
-        downloadStage = "Opening chapter..."
+        openingChapter = true
+        openingStage = "Opening chapter..."
+        loadedPages = ({})
+        pageRevision = pageRevision + 1
         send(msgOpenChapter, {
             chapterId: chapterId,
             forceRefresh: !!forceRefresh
         })
+    }
+
+    function requestPage(chapterId, pageIndex) {
+        send(msgGetPage, {
+            chapterId: chapterId,
+            pageIndex: pageIndex
+        })
+    }
+
+    function downloadFullChapter(chapterId) {
+        send(msgDownloadFullChapter, { chapterId: chapterId })
     }
 
     function requestStudySummary(language) {
@@ -260,6 +286,14 @@ Rectangle {
         onTriggered: root.statusBanner = ""
     }
 
+    Timer {
+        id: stateRetryTimer
+        interval: 600
+        repeat: true
+        running: !root.stateLoaded
+        onTriggered: root.send(root.msgGetState, {})
+    }
+
     AppLoad {
         id: endpoint
         applicationID: "lexirise"
@@ -293,6 +327,14 @@ Rectangle {
                 root.cachedChapterIds = data.cachedChapterIds || root.cachedChapterIds
                 root.libraryOfflineOnly = !!data.offlineOnly
                 root.libraryNotice = data.notice || ""
+                // Seed thumbnail map from cached URLs
+                var items = root.libraryItems
+                for (var i = 0; i < items.length; i++) {
+                    if (items[i].thumbnailFileUrl) {
+                        root.thumbnailsBySeries[String(items[i].id)] = items[i].thumbnailFileUrl
+                    }
+                }
+                root.thumbnailRevision = root.thumbnailRevision + 1
             } else if (type === 102) {
                 // MSG_OUT_CHAPTERS
                 root.chaptersLoading = false
@@ -300,19 +342,24 @@ Rectangle {
                 root.seriesChapters = data.chapters || []
                 root.cachedChapterIds = data.cachedChapterIds || root.cachedChapterIds
             } else if (type === 103) {
-                // MSG_OUT_CHAPTER_READY
-                root.downloadActive = false
-                root.activeBundle = data
-                root.vocabRevision = root.vocabRevision + 1
+                // MSG_OUT_CHAPTER_OPENED (tiny header -> opens Reader immediately!)
+                root.openingChapter = false
+                root.activeChapter = data.chapter || null
+                root.activeTotalPages = data.totalPages || 0
+                root.activeCachedPageCount = data.cachedPageCount || 1
+                root.activeIsWebtoon = !!data.isWebtoon
                 root.activeScreen = "reader"
-                readerView.loadBundle(data)
+                readerView.openChapterAt(data.currentPageIndex || 0)
             } else if (type === 104) {
                 // MSG_OUT_DOWNLOAD_PROGRESS
-                root.downloadActive = true
-                root.downloadChapterId = data.chapterId || -1
-                root.downloadDone = data.done || 0
-                root.downloadTotal = Math.max(1, data.total || 1)
-                root.downloadStage = data.stage || "Downloading..."
+                if (root.openingChapter) {
+                    root.openingStage = data.stage || "Opening chapter..."
+                } else if (root.activeChapter && data.chapterId === root.activeChapter.id) {
+                    root.activeCachedPageCount = data.done || root.activeCachedPageCount
+                    if (data.done >= data.total && data.total > 0) {
+                        root.showBanner("Chapter saved for offline reading", false)
+                    }
+                }
             } else if (type === 105) {
                 // MSG_OUT_VOCAB_UPDATED
                 root.pendingSyncCount = data.pendingSyncCount || 0
@@ -372,9 +419,35 @@ Rectangle {
                 if (data.queuedOffline) {
                     root.showBanner("Saved offline (" + root.pendingSyncCount + " queued)", false)
                 }
+            } else if (type === 115) {
+                // MSG_OUT_PAGE_READY (single streamed page + page-scoped dictionary entries!)
+                if (root.activeChapter && data.chapterId === root.activeChapter.id) {
+                    root.loadedPages[String(data.pageIndex)] = {
+                        slices: data.slices || [],
+                        entries: data.entries || ({})
+                    }
+                    if (data.cachedPageCount !== undefined && data.cachedPageCount !== null) {
+                        root.activeCachedPageCount = data.cachedPageCount
+                    }
+                    root.pageRevision = root.pageRevision + 1
+                }
+            } else if (type === 116) {
+                // MSG_OUT_THUMBNAIL_READY
+                if (data.seriesId && data.fileUrl) {
+                    root.thumbnailsBySeries[String(data.seriesId)] = data.fileUrl
+                    root.thumbnailRevision = root.thumbnailRevision + 1
+                }
+            } else if (type === 117) {
+                // MSG_OUT_STYLUS_TOOL (hardware Marker Plus scrubber / pen switch + direct erase coords)
+                if (data.tool === "eraser" || data.tool === "pen") {
+                    root.stylusTool = data.tool
+                }
+                if (data.tool === "eraser" && data.touching && data.nx !== undefined && data.ny !== undefined) {
+                    root.hardwareErasePoint(data.nx, data.ny)
+                }
             } else if (type === 199) {
                 // MSG_OUT_ERROR
-                root.downloadActive = false
+                root.openingChapter = false
                 root.libraryLoading = false
                 root.chaptersLoading = false
                 root.contextLoading = false
@@ -386,14 +459,6 @@ Rectangle {
                 root.showBanner(data.message || "Unexpected error", true)
             }
         }
-    }
-
-    Timer {
-        id: stateRetryTimer
-        interval: 600
-        repeat: true
-        running: !root.stateLoaded
-        onTriggered: root.send(root.msgGetState, {})
     }
 
     Component.onCompleted: {
@@ -415,7 +480,7 @@ Rectangle {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
-        height: px(112)
+        height: px(108)
         color: "#FFFFFF"
 
         // Brand lockup on left
@@ -427,8 +492,8 @@ Rectangle {
 
             Image {
                 anchors.verticalCenter: parent.verticalCenter
-                width: px(50)
-                height: px(50)
+                width: px(48)
+                height: px(48)
                 source: "../assets/logo.png"
                 fillMode: Image.PreserveAspectFit
                 smooth: true
@@ -438,7 +503,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "Lexirise"
                 font.family: "EB Garamond"
-                font.pixelSize: px(44)
+                font.pixelSize: px(42)
                 font.bold: true
                 color: "#16181D"
             }
@@ -458,8 +523,8 @@ Rectangle {
                 ]
                 delegate: Rectangle {
                     property bool active: root.activeScreen === modelData.id
-                    width: px(158)
-                    height: px(60)
+                    width: px(154)
+                    height: px(58)
                     radius: px(12)
                     color: active ? "#1D7BE0" : "#F5F7FA"
                     border.color: active ? "#1D7BE0" : "#CBD4E1"
@@ -490,8 +555,8 @@ Rectangle {
 
             Rectangle {
                 visible: root.pendingSyncCount > 0
-                width: px(132)
-                height: px(58)
+                width: px(130)
+                height: px(56)
                 radius: px(10)
                 color: "#FFF7E6"
                 border.color: "#D48806"
@@ -511,8 +576,8 @@ Rectangle {
             }
 
             Rectangle {
-                width: px(126)
-                height: px(58)
+                width: px(124)
+                height: px(56)
                 radius: px(10)
                 color: "#FFFFFF"
                 border.color: "#CBD4E1"
@@ -531,8 +596,8 @@ Rectangle {
             }
 
             Rectangle {
-                width: px(60)
-                height: px(58)
+                width: px(58)
+                height: px(56)
                 radius: px(10)
                 color: "#FFFFFF"
                 border.color: "#CBD4E1"
@@ -603,9 +668,9 @@ Rectangle {
         }
     }
 
-    // Chapter download modal overlay
+    // Brief chapter-opening modal (~1s while page 0 downloads, with Cancel button!)
     Rectangle {
-        visible: root.downloadActive
+        visible: root.openingChapter
         anchors.fill: parent
         color: "#CCFFFFFF"
         z: 50
@@ -614,8 +679,8 @@ Rectangle {
 
         Rectangle {
             anchors.centerIn: parent
-            width: Math.min(parent.width - px(96), px(720))
-            height: px(250)
+            width: Math.min(parent.width - px(96), px(640))
+            height: px(230)
             color: "#FFFFFF"
             border.color: "#1D7BE0"
             border.width: 3
@@ -623,11 +688,11 @@ Rectangle {
 
             Column {
                 anchors.fill: parent
-                anchors.margins: px(34)
-                spacing: px(20)
+                anchors.margins: px(32)
+                spacing: px(18)
 
                 Text {
-                    text: "Preparing Comic Chapter"
+                    text: "Opening Comic"
                     font.family: "EB Garamond"
                     font.pixelSize: px(38)
                     font.bold: true
@@ -636,7 +701,7 @@ Rectangle {
 
                 Text {
                     width: parent.width
-                    text: root.downloadStage
+                    text: root.openingStage
                     font.family: "Noto Sans"
                     font.pixelSize: px(24)
                     color: "#555E6D"
@@ -644,20 +709,22 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: parent.width
-                    height: px(24)
-                    radius: px(6)
-                    color: "#E8F3FF"
-                    border.color: "#1D7BE0"
+                    width: px(140)
+                    height: px(52)
+                    radius: px(10)
+                    color: "#F5F7FA"
+                    border.color: "#CBD4E1"
                     border.width: 2
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        radius: px(4)
-                        width: Math.max(px(16), parent.width * Math.min(1.0, root.downloadDone / Math.max(1, root.downloadTotal)))
-                        color: "#1D7BE0"
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Cancel"
+                        font.family: "Noto Sans"
+                        font.pixelSize: px(20)
+                        color: "#16181D"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: root.openingChapter = false
                     }
                 }
             }

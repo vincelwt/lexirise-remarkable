@@ -7,7 +7,8 @@ Read comics with tap-to-lookup speech bubbles, review your FSRS flashcards, and 
 ## Features
 
 - **6-Digit One-Tap Pairing**: Generate a one-time 6-digit code in [Lexirise Settings](https://lexirise.app/settings) (Account -> reMarkable) and tap it on the tablet keypad. No manual URLs or API keys to type.
-- **Interactive Comic Reader**: Browse your Lexirise library, catalog, and uploaded manga or webtoons. Tall webtoon strips are sliced cleanly between speech bubbles so bubbles are never cut in half. Tap any speech bubble to inspect words, toggle translations, mark word status (New / Learning / Familiar / Known), or ask for a contextual explanation.
+- **Interactive Comic Reader**: Browse your Lexirise library and catalog in a visual cover grid. Chapters open immediately on the first page and stream/prefetch upcoming pages in parallel, with an optional background **Save** button for full offline caching. Turn the tablet sideways (or tap **Rotate** + **Fit Width**) to read vertical manga larger in landscape. Tall webtoon strips slice cleanly between speech bubbles so bubbles are never cut in half. Tap any speech bubble to inspect words, toggle translations, mark word status (New / Learning / Familiar / Known), or ask for a contextual explanation.
+- **Native-Speed E-Ink Writing & Marker Plus Scrubber**: Every handwriting canvas uses AppLoad's `DisplayMethodArea.UFast` ultra-fast e-ink pen waveform with incremental stroke rendering, stylus palm rejection, pressure-sensitive lines, and automatic Marker Plus tail-eraser (scrubber) detection via Linux evdev.
 - **Spaced Repetition Review (FSRS)**: Study Today, All Due, Decks, Recent Words, or Cram sessions with an optional stylus scratchpad and Again / Hard / Good / Easy ratings synced straight into your Lexirise FSRS schedule and streaks.
 - **Character Practice (Tianzi-ge)**: Practice Hanzi, Kanji, Kana, and Hangul pulled directly from your due and learning Lexirise vocabulary. Each sheet shows stroke count, reading, gloss, component breakdown, a toggleable ghost trace guide, six Tianzi-ge handwriting squares, and one-tap controls to update or drill the linked Lexirise words.
 - **Word Practice (Active Handwriting Recall)**: Practice writing words from memory using English meanings, cloze context sentences, and optional reading hints on ruled e-ink paper. Grade your recall directly into reverse FSRS reviews or run free writing drills on recent words.
@@ -111,8 +112,8 @@ You can disconnect a tablet at any time from either the tablet's **Settings** sc
 
 ## Architecture
 
-- `ui/`: Pure QtQuick 2.5 QML views compiled into `resources.rcc` (`PairView`, `LibraryView`, `ComicReaderView`, `LookupSheet`, `ReviewView`, `CharacterPracticeView`, `WordPracticeView`, `WritingCanvas`, `SettingsView`).
-- `backend/`: Static Rust binary communicating with QML over AppLoad's `AF_UNIX SOCK_SEQPACKET` IPC socket, talking to `https://api.lexirise.app`, slicing tall webtoon strips along bubble-safe boundaries, and persisting local chapters and offline sync queues under `/home/root/.local/share/lexirise-remarkable`.
+- `ui/`: Pure QtQuick QML views compiled into `resources.rcc` (`PairView`, `LibraryView`, `ComicReaderView`, `LookupSheet`, `ReviewView`, `CharacterPracticeView`, `WordPracticeView`, `WritingCanvas`, `SettingsView`).
+- `backend/`: Static Rust binary communicating with QML over AppLoad's `AF_UNIX SOCK_SEQPACKET` IPC socket, talking to `https://api.lexirise.app`, streaming comic pages on demand with parallel prefetch and thumbnail caching, watching the marker evdev device passively for Marker Plus eraser switches, and persisting local chapters and offline sync queues under `/home/root/.local/share/lexirise-remarkable`.
 - `scripts/build-rcc.ts`: Zero-dependency Qt Binary Resource Compiler (RCC v3) so `resources.rcc` builds cleanly on macOS and Linux without a Qt toolchain.
 
 For local development against a staging or local Lexirise server, set `LEXIRISE_API_URL` in the backend process environment.

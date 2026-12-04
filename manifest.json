@@ -4,9 +4,9 @@
   "loadsBackend": true,
   "entry": "/ui/main.qml",
   "supportsScaling": true,
-  "supportsRotation": false,
+  "supportsRotation": true,
   "canHaveMultipleFrontends": false,
   "aspectRatio": "auto",
   "width": "auto",
-  "version": "0.2.1"
+  "version": "0.3.0"
 }

@@ -21,6 +21,7 @@ Rectangle {
     property double wordStartedMs: 0
     property string emptyMessage: ""
     property int penThickness: 5
+    property bool manualEraser: false
 
     function px(v) { return appRoot ? appRoot.px(v) : v }
 
@@ -539,6 +540,27 @@ Rectangle {
                 }
 
                 Rectangle {
+                    width: px(128)
+                    height: px(54)
+                    radius: px(10)
+                    color: wordView.manualEraser ? "#D94126" : "#FFFFFF"
+                    border.color: wordView.manualEraser ? "#D94126" : "#CBD4E1"
+                    border.width: 2
+                    Text {
+                        anchors.centerIn: parent
+                        text: wordView.manualEraser ? "Eraser: On" : "Eraser"
+                        font.family: "Noto Sans"
+                        font.pixelSize: px(20)
+                        font.bold: wordView.manualEraser
+                        color: wordView.manualEraser ? "#FFFFFF" : "#16181D"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: wordView.manualEraser = !wordView.manualEraser
+                    }
+                }
+
+                Rectangle {
                     width: px(110)
                     height: px(54)
                     radius: px(10)
@@ -563,6 +585,7 @@ Rectangle {
             // Large ruled writing sheet
             WritingCanvas {
                 id: wordPad
+                appRoot: wordView.appRoot
                 anchors.top: wordTools.bottom
                 anchors.topMargin: px(16)
                 anchors.left: parent.left
@@ -573,6 +596,7 @@ Rectangle {
                 ghostText: activeWordSheet.card ? activeWordSheet.card.text : ""
                 showGhost: wordView.showGhostTrace
                 penWidth: px(wordView.penThickness)
+                manualEraser: wordView.manualEraser
                 activeBorder: !wordView.checked
             }
 

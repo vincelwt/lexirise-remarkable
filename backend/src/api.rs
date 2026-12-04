@@ -244,6 +244,34 @@ impl LexiriseClient {
             .context("failed to read comic page image bytes")
     }
 
+    pub fn download_series_thumbnail(
+        &self,
+        series_id: i64,
+        grayscale: bool,
+    ) -> Result<Vec<u8>> {
+        let path = format!("/v1/comics/series/{series_id}/thumbnail");
+        let mut req = self
+            .agent
+            .get(&self.url(&path))
+            .header("Authorization", &self.auth_header())
+            .query("width", "320")
+            .query("height", "440");
+        if grayscale {
+            req = req.query("grayscale", "true");
+        }
+        let mut resp = req.call().context("failed to download series thumbnail")?;
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            let body = resp.body_mut().read_to_string().unwrap_or_default();
+            Self::check_status(status, &body, "download thumbnail")?;
+        }
+        resp.body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_vec()
+            .context("failed to read thumbnail bytes")
+    }
+
     pub fn save_vocabulary(&self, req: &SaveVocabularyRequest) -> Result<Option<i64>> {
         let clamped_proficiency = req.proficiency.clamp(0, 4);
 
