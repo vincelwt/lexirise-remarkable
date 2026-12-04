@@ -1,6 +1,6 @@
 [package]
 name = "lexirise-remarkable-backend"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 description = "First-party Lexirise AppLoad backend for reMarkable tablets: interactive comics, FSRS review, and stylus character/word practice."

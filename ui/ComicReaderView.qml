@@ -1,4 +1,4 @@
-import QtQuick 2.5
+import QtQuick 2.15
 
 Rectangle {
     id: reader
@@ -8,15 +8,28 @@ Rectangle {
     // Streaming page + slice indices
     property int currentPageIndex: 0
     property int currentSliceOffset: 0
+
+    // Selected bubble coordinates (independent of scroll/page cursor so webtoon bubbles always resolve)
+    property int selectedPageIndex: -1
+    property int selectedSliceOffset: 0
     property int selectedBubbleIndex: -1
+    // Dock LookupSheet on top half when tapped bubble is in bottom half -> ZERO comic scroll/redraw!
+    property bool lookupDockTop: false
+
+    // Webtoon continuous vertical scroll mode (auto-enabled for webtoons, toggleable in HUD)
+    property bool scrollMode: false
+    property int webtoonStartPage: 0
+    property int appendedUpToPage: -1
+    property int lastRequestedWebtoonPage: -1
+
     property bool hudVisible: false
     property real pressStartX: 0
     property real pressStartY: 0
     property double pageOpenedAtMs: 0
 
-    // Manual 90° / 270° tablet rotation for reading standard manga sideways
+    // Manual 90 / 270 degree rotation for reading standard vertical manga sideways
     property int manualRotation: 0
-    // "fitPage" | "fitWidth" (fitWidth enables vertical scroll for huge crisp manga in landscape!)
+    // "fitPage" | "fitWidth" (for paged manga mode)
     property string zoomMode: "fitPage"
 
     function px(v) { return appRoot ? appRoot.px(v) : v }
@@ -28,10 +41,25 @@ Rectangle {
     property bool isRtl: !appRoot || !appRoot.config || appRoot.config.readingDirection !== "ltr"
     property bool showOutlines: !appRoot || !appRoot.config || appRoot.config.showBubbleOutlines
 
-    function currentPageData() {
+    function pageDataAt(pageIdx) {
         var _rev = appRoot ? appRoot.pageRevision : 0
-        if (!appRoot || !appRoot.loadedPages) return null
-        return appRoot.loadedPages[String(currentPageIndex)] || null
+        if (!appRoot || !appRoot.loadedPages || pageIdx < 0) return null
+        return appRoot.loadedPages[String(pageIdx)] || null
+    }
+
+    function sliceAt(pageIdx, sliceOff) {
+        var pd = pageDataAt(pageIdx)
+        if (!pd || !pd.slices || sliceOff < 0 || sliceOff >= pd.slices.length) return null
+        return pd.slices[sliceOff]
+    }
+
+    function bubblesAt(pageIdx, sliceOff) {
+        var sl = sliceAt(pageIdx, sliceOff)
+        return (sl && sl.bubbles) ? sl.bubbles : []
+    }
+
+    function currentPageData() {
+        return pageDataAt(currentPageIndex)
     }
 
     function currentSlices() {
@@ -46,39 +74,134 @@ Rectangle {
         return sl[idx]
     }
 
-    function currentEntries() {
-        var pd = currentPageData()
-        return (pd && pd.entries) ? pd.entries : ({})
-    }
-
-    function currentBubbles() {
-        var sl = currentSlice()
-        return (sl && sl.bubbles) ? sl.bubbles : []
+    function selectedBubblesList() {
+        if (selectedPageIndex < 0) return []
+        return bubblesAt(selectedPageIndex, selectedSliceOffset)
     }
 
     function currentSelectedBubble() {
-        var list = currentBubbles()
+        var list = selectedBubblesList()
         if (selectedBubbleIndex < 0 || selectedBubbleIndex >= list.length) return null
         return list[selectedBubbleIndex]
     }
 
+    function selectedEntries() {
+        var pd = pageDataAt(selectedPageIndex >= 0 ? selectedPageIndex : currentPageIndex)
+        return (pd && pd.entries) ? pd.entries : ({})
+    }
+
     readonly property bool lookupOpen: currentSelectedBubble() !== null
     readonly property bool rotatedSideways: manualRotation === 90 || manualRotation === 270
-    readonly property bool effectiveLandscape: rotatedSideways || (width > height)
+
+    function closeLookup() {
+        selectedBubbleIndex = -1
+        selectedPageIndex = -1
+    }
+
+    function selectBubble(pageIdx, sliceOff, bubbleIdx, bubbleCenterYInStage) {
+        hudVisible = false
+        selectedPageIndex = pageIdx
+        selectedSliceOffset = sliceOff
+        selectedBubbleIndex = bubbleIdx
+        lookupDockTop = bubbleCenterYInStage > (readerStage.height * 0.5)
+    }
 
     function openChapterAt(startPageIndex) {
-        selectedBubbleIndex = -1
+        closeLookup()
         hudVisible = false
         currentPageIndex = Math.max(0, startPageIndex || 0)
         currentSliceOffset = 0
         pageOpenedAtMs = Date.now()
+        scrollMode = isWebtoon
+        manualRotation = 0
+        zoomMode = "fitPage"
         pageFlick.contentY = 0
+        resetWebtoonStream(currentPageIndex)
+    }
+
+    // Flat scalar ListModel for zero-jump continuous webtoon scrolling
+    ListModel {
+        id: webtoonModel
+    }
+
+    function resetWebtoonStream(startPage) {
+        webtoonModel.clear()
+        webtoonStartPage = Math.max(0, startPage || 0)
+        appendedUpToPage = webtoonStartPage - 1
+        lastRequestedWebtoonPage = -1
+        webtoonList.contentY = 0
+        syncWebtoonModel()
+    }
+
+    function syncWebtoonModel() {
+        if (!scrollMode || !appRoot || !appRoot.loadedPages || totalPages <= 0) return
+        while (appendedUpToPage + 1 < totalPages) {
+            var nextIdx = appendedUpToPage + 1
+            var pd = appRoot.loadedPages[String(nextIdx)]
+            if (!pd || !pd.slices) break
+            for (var s = 0; s < pd.slices.length; s++) {
+                var sl = pd.slices[s]
+                webtoonModel.append({
+                    pageIndex: nextIdx,
+                    sliceOffset: s,
+                    imageFileUrl: sl.imageFileUrl || "",
+                    imgW: sl.width || 1000,
+                    imgH: sl.height || 1400
+                })
+            }
+            appendedUpToPage = nextIdx
+        }
+        maybeRequestNextWebtoonPage()
+    }
+
+    function maybeRequestNextWebtoonPage() {
+        if (!scrollMode || !appRoot || !chapter) return
+        var nextPage = appendedUpToPage + 1
+        if (nextPage >= totalPages) return
+        // Request next page when near bottom OR if only 1 page is loaded so scrolling is seamless
+        var remaining = webtoonList.contentHeight - (webtoonList.contentY + webtoonList.height)
+        if ((remaining < webtoonList.height * 1.6 || webtoonModel.count <= 2) && lastRequestedWebtoonPage < nextPage) {
+            lastRequestedWebtoonPage = nextPage
+            appRoot.requestPage(chapter.id, nextPage)
+        }
+    }
+
+    function loadPreviousWebtoonPage() {
+        if (!appRoot || !chapter || webtoonStartPage <= 0) return
+        var prev = webtoonStartPage - 1
+        currentPageIndex = prev
+        resetWebtoonStream(prev)
+        appRoot.requestPage(chapter.id, prev)
+    }
+
+    function scrollWebtoonBy(deltaY) {
+        var maxY = Math.max(0, webtoonList.contentHeight - webtoonList.height)
+        var target = Math.max(0, Math.min(maxY, webtoonList.contentY + deltaY))
+        webtoonList.contentY = target
+        maybeRequestNextWebtoonPage()
+    }
+
+    function toggleScrollMode() {
+        closeLookup()
+        scrollMode = !scrollMode
+        if (scrollMode) {
+            manualRotation = 0
+            zoomMode = "fitPage"
+            resetWebtoonStream(currentPageIndex)
+            if (appRoot && chapter && !pageDataAt(currentPageIndex)) {
+                appRoot.requestPage(chapter.id, currentPageIndex)
+            }
+        } else {
+            currentSliceOffset = 0
+            pageFlick.contentY = 0
+        }
     }
 
     function cycleRotation() {
+        closeLookup()
         if (manualRotation === 0) {
             manualRotation = 90
-            if (!isWebtoon) zoomMode = "fitWidth"
+            if (!scrollMode) zoomMode = "fitWidth"
         } else if (manualRotation === 90) {
             manualRotation = 270
         } else {
@@ -116,23 +239,40 @@ Rectangle {
         onTriggered: reader.sendProgressNow()
     }
 
+    // React whenever newly streamed pages arrive without disturbing existing scroll position!
+    Connections {
+        target: reader.appRoot || null
+        function onPageRevisionChanged() {
+            if (reader.scrollMode) {
+                reader.syncWebtoonModel()
+            }
+        }
+    }
+
     function goToPage(nextPageIdx, sliceOffset) {
         if (totalPages <= 0) return
         var clamped = Math.max(0, Math.min(totalPages - 1, nextPageIdx))
-        selectedBubbleIndex = -1
+        closeLookup()
         currentPageIndex = clamped
         currentSliceOffset = sliceOffset || 0
         pageFlick.contentY = 0
         progressDebounce.restart()
+        if (scrollMode) {
+            resetWebtoonStream(clamped)
+        }
         if (appRoot && chapter) {
             appRoot.requestPage(chapter.id, clamped)
         }
     }
 
     function nextPage() {
+        if (scrollMode) {
+            scrollWebtoonBy(Math.round(readerStage.height * 0.72))
+            return
+        }
         var sl = currentSlices()
         if (sl.length > 1 && currentSliceOffset + 1 < sl.length) {
-            selectedBubbleIndex = -1
+            closeLookup()
             currentSliceOffset = currentSliceOffset + 1
             pageFlick.contentY = 0
             return
@@ -146,15 +286,19 @@ Rectangle {
     }
 
     function prevPage() {
+        if (scrollMode) {
+            scrollWebtoonBy(-Math.round(readerStage.height * 0.72))
+            return
+        }
         if (currentSliceOffset > 0) {
-            selectedBubbleIndex = -1
+            closeLookup()
             currentSliceOffset = currentSliceOffset - 1
             pageFlick.contentY = 0
             return
         }
         if (currentPageIndex > 0) {
             var prevIdx = currentPageIndex - 1
-            var prevData = (appRoot && appRoot.loadedPages) ? appRoot.loadedPages[String(prevIdx)] : null
+            var prevData = pageDataAt(prevIdx)
             var lastSlice = (prevData && prevData.slices && prevData.slices.length > 0)
                 ? (prevData.slices.length - 1)
                 : 0
@@ -172,7 +316,7 @@ Rectangle {
         return false
     }
 
-    // Rotatable stage (rotates cleanly around center so touch + bubbles + lookup sheet stay aligned!)
+    // Rotatable stage (touch, bubbles, and floating word modal stay 100% aligned)
     Item {
         id: readerStage
         anchors.centerIn: parent
@@ -180,105 +324,98 @@ Rectangle {
         height: reader.rotatedSideways ? parent.width : parent.height
         rotation: reader.manualRotation
 
-        // Main comic viewport
+        // FULL-SCREEN PERMANENT VIEWPORT: NEVER resizes or scrolls when opening LookupSheet -> minimal e-ink redraws!
         Item {
             id: viewport
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: reader.lookupOpen ? Math.round(parent.height * 0.56) : parent.height
+            anchors.fill: parent
 
-            // Loading indicator when flipping to an uncached page
-            Column {
-                visible: !reader.currentSlice()
-                anchors.centerIn: parent
-                spacing: px(16)
-                z: 5
-
-                Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Loading page " + (reader.currentPageIndex + 1) + " of " + Math.max(1, reader.totalPages) + "..."
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(28)
-                    font.bold: true
-                    color: "#1D7BE0"
-                }
-
-                Rectangle {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: px(180)
-                    height: px(60)
-                    radius: px(10)
-                    color: "#F5F7FA"
-                    border.color: "#CBD4E1"
-                    border.width: 2
-                    Text {
-                        anchors.centerIn: parent
-                        text: "Show Menu"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(22)
-                        color: "#16181D"
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: reader.hudVisible = true
-                    }
-                }
-            }
-
-            // Flickable enables vertical scroll in Fit-Width landscape mode, and zero-scroll fit in Fit-Page mode
-            Flickable {
-                id: pageFlick
+            // =================================================================
+            // MODE A: CONTINUOUS VERTICAL SCROLL (Webtoons & vertical strips)
+            // =================================================================
+            ListView {
+                id: webtoonList
+                visible: reader.scrollMode
                 anchors.fill: parent
                 clip: true
-                interactive: reader.zoomMode === "fitWidth" && contentHeight > height + 4
+                spacing: 0
                 boundsBehavior: Flickable.StopAtBounds
+                cacheBuffer: Math.max(800, height * 2)
+                displayMarginBeginning: 240
+                displayMarginEnd: 480
+                model: webtoonModel
 
-                property var slice: reader.currentSlice()
-                property real aspect: (slice && slice.width > 0 && slice.height > 0)
-                    ? (slice.height / slice.width)
-                    : 1.4
+                onContentYChanged: {
+                    if (!reader.scrollMode || webtoonModel.count === 0) return
+                    var midIdx = indexAt(width / 2, contentY + height * 0.4)
+                    if (midIdx >= 0 && midIdx < webtoonModel.count) {
+                        var item = webtoonModel.get(midIdx)
+                        if (item && item.pageIndex !== reader.currentPageIndex) {
+                            reader.currentPageIndex = item.pageIndex
+                            progressDebounce.restart()
+                        }
+                    }
+                    reader.maybeRequestNextWebtoonPage()
+                }
 
-                contentWidth: width
-                contentHeight: reader.zoomMode === "fitWidth"
-                    ? Math.max(height, Math.round(width * aspect))
-                    : height
+                // Header button when resuming mid-chapter so reader can jump back to earlier pages
+                header: Item {
+                    width: webtoonList.width
+                    height: reader.webtoonStartPage > 0 ? px(96) : 0
+                    visible: reader.webtoonStartPage > 0
 
-                Item {
-                    id: pageSurface
-                    width: pageFlick.width
-                    height: pageFlick.contentHeight
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: px(340)
+                        height: px(58)
+                        radius: px(10)
+                        color: "#F5F7FA"
+                        border.color: "#1D7BE0"
+                        border.width: 2
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Load Previous Page (" + reader.webtoonStartPage + ")"
+                            font.family: "Noto Sans"
+                            font.pixelSize: px(21)
+                            font.bold: true
+                            color: "#1D7BE0"
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: reader.loadPreviousWebtoonPage()
+                        }
+                    }
+                }
 
-                    // Background gesture layer for page turns, swipes, and HUD toggle
+                footer: Item {
+                    width: webtoonList.width
+                    height: px(110)
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: (reader.appendedUpToPage + 1 < reader.totalPages)
+                            ? ("Loading page " + (reader.appendedUpToPage + 2) + " of " + reader.totalPages + "...")
+                            : (reader.totalPages > 0 ? "End of chapter" : "")
+                        font.family: "Noto Sans"
+                        font.pixelSize: px(22)
+                        color: "#555E6D"
+                    }
+                }
+
+                delegate: Item {
+                    id: sliceItem
+                    width: webtoonList.width
+                    property real safeAspect: (model.imgW > 0 && model.imgH > 0) ? (model.imgH / model.imgW) : 1.4
+                    height: Math.max(px(120), Math.round(width * safeAspect))
+
+                    property int slicePageIdx: model.pageIndex
+                    property int sliceOff: model.sliceOffset
+
+                    // Tap background of strip to close lookup OR toggle top/bottom HUD
                     MouseArea {
                         anchors.fill: parent
-                        onPressed: {
-                            reader.pressStartX = mouse.x
-                            reader.pressStartY = mouse.y
-                        }
-                        onReleased: {
-                            var dx = mouse.x - reader.pressStartX
-                            var dy = mouse.y - reader.pressStartY
-                            if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-                                if (dx < 0) {
-                                    if (reader.isRtl) reader.prevPage(); else reader.nextPage()
-                                } else {
-                                    if (reader.isRtl) reader.nextPage(); else reader.prevPage()
-                                }
-                                return
-                            }
-                            if (Math.abs(dx) > 25 || Math.abs(dy) > 25) return
-
+                        onClicked: {
                             if (reader.lookupOpen) {
-                                reader.selectedBubbleIndex = -1
-                                return
-                            }
-
-                            var relX = mouse.x / Math.max(1, width)
-                            if (relX < 0.22) {
-                                if (reader.isRtl) reader.nextPage(); else reader.prevPage()
-                            } else if (relX > 0.78) {
-                                if (reader.isRtl) reader.prevPage(); else reader.nextPage()
+                                reader.closeLookup()
                             } else {
                                 reader.hudVisible = !reader.hudVisible
                             }
@@ -286,67 +423,234 @@ Rectangle {
                     }
 
                     Image {
-                        id: pageImage
+                        id: stripImg
                         anchors.fill: parent
-                        anchors.margins: reader.lookupOpen ? px(8) : px(2)
-                        fillMode: reader.zoomMode === "fitWidth" ? Image.PreserveAspectFit : Image.PreserveAspectFit
-                        source: pageFlick.slice ? pageFlick.slice.imageFileUrl : ""
-                        asynchronous: false
+                        source: model.imageFileUrl
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
                         cache: true
                         smooth: true
                     }
 
-                    // Exact rendered rectangle of pageImage for bubble coordinate mapping
+                    // Speech bubble hit boxes aligned 1:1 over stripImg
+                    Repeater {
+                        model: reader.bubblesAt(sliceItem.slicePageIdx, sliceItem.sliceOff)
+
+                        delegate: Item {
+                            id: wtBubble
+                            property bool isSelected: reader.lookupOpen &&
+                                reader.selectedPageIndex === sliceItem.slicePageIdx &&
+                                reader.selectedSliceOffset === sliceItem.sliceOff &&
+                                index === reader.selectedBubbleIndex
+                            property bool hasUnknown: reader.bubbleHasUnknownWords(modelData)
+
+                            readonly property real pad: px(8)
+                            x: Math.max(0, Math.round(modelData.x * sliceItem.width - pad))
+                            y: Math.max(0, Math.round(modelData.y * sliceItem.height - pad))
+                            width: Math.min(sliceItem.width - x, Math.max(px(48), Math.round(modelData.w * sliceItem.width + pad * 2)))
+                            height: Math.min(sliceItem.height - y, Math.max(px(48), Math.round(modelData.h * sliceItem.height + pad * 2)))
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: px(8)
+                                color: isSelected ? "#221D7BE0" : "transparent"
+                                border.color: isSelected
+                                    ? "#1D7BE0"
+                                    : (reader.showOutlines ? (hasUnknown ? "#D48806" : "#8FA3BF") : "transparent")
+                                border.width: isSelected ? 3 : (reader.showOutlines ? (hasUnknown ? 2 : 1) : 0)
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    var mapped = wtBubble.mapToItem(readerStage, 0, wtBubble.height / 2)
+                                    reader.selectBubble(sliceItem.slicePageIdx, sliceItem.sliceOff, index, mapped.y)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Loading state for webtoon when first page is still fetching
+            Text {
+                visible: reader.scrollMode && webtoonModel.count === 0
+                anchors.centerIn: parent
+                text: "Loading page " + (reader.currentPageIndex + 1) + " of " + Math.max(1, reader.totalPages) + "..."
+                font.family: "Noto Sans"
+                font.pixelSize: px(28)
+                font.bold: true
+                color: "#1D7BE0"
+            }
+
+            // =================================================================
+            // MODE B: PAGED MANGA READER (Fit Page or Fit Width + Rotate)
+            // =================================================================
+            Item {
+                id: pagedContainer
+                visible: !reader.scrollMode
+                anchors.fill: parent
+
+                Column {
+                    visible: !reader.currentSlice()
+                    anchors.centerIn: parent
+                    spacing: px(16)
+                    z: 5
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "Loading page " + (reader.currentPageIndex + 1) + " of " + Math.max(1, reader.totalPages) + "..."
+                        font.family: "Noto Sans"
+                        font.pixelSize: px(28)
+                        font.bold: true
+                        color: "#1D7BE0"
+                    }
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: px(180)
+                        height: px(60)
+                        radius: px(10)
+                        color: "#F5F7FA"
+                        border.color: "#CBD4E1"
+                        border.width: 2
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Show Menu"
+                            font.family: "Noto Sans"
+                            font.pixelSize: px(22)
+                            color: "#16181D"
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: reader.hudVisible = true
+                        }
+                    }
+                }
+
+                Flickable {
+                    id: pageFlick
+                    anchors.fill: parent
+                    clip: true
+                    interactive: reader.zoomMode === "fitWidth" && contentHeight > height + 4
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    property var slice: reader.currentSlice()
+                    property real aspect: (slice && slice.width > 0 && slice.height > 0)
+                        ? (slice.height / slice.width)
+                        : 1.4
+
+                    contentWidth: width
+                    contentHeight: reader.zoomMode === "fitWidth"
+                        ? Math.max(height, Math.round(width * aspect))
+                        : height
+
                     Item {
-                        id: overlayLayer
-                        readonly property real imgW: pageImage.paintedWidth > 0 ? pageImage.paintedWidth : (
-                            pageFlick.slice && pageFlick.slice.width > 0 && pageFlick.slice.height > 0
-                                ? Math.min(pageImage.width, pageImage.height * (pageFlick.slice.width / pageFlick.slice.height))
-                                : pageImage.width
-                        )
-                        readonly property real imgH: pageImage.paintedHeight > 0 ? pageImage.paintedHeight : (
-                            pageFlick.slice && pageFlick.slice.width > 0 && pageFlick.slice.height > 0
-                                ? Math.min(pageImage.height, pageImage.width * (pageFlick.slice.height / pageFlick.slice.width))
-                                : pageImage.height
-                        )
-                        x: pageImage.x + Math.round((pageImage.width - imgW) / 2)
-                        y: pageImage.y + Math.round((pageImage.height - imgH) / 2)
-                        width: Math.round(imgW)
-                        height: Math.round(imgH)
+                        id: pageSurface
+                        width: pageFlick.width
+                        height: pageFlick.contentHeight
 
-                        Repeater {
-                            model: reader.currentBubbles()
+                        MouseArea {
+                            anchors.fill: parent
+                            onPressed: function(mouse) {
+                                reader.pressStartX = mouse.x
+                                reader.pressStartY = mouse.y
+                            }
+                            onReleased: function(mouse) {
+                                var dx = mouse.x - reader.pressStartX
+                                var dy = mouse.y - reader.pressStartY
+                                if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                                    if (dx < 0) {
+                                        if (reader.isRtl) reader.prevPage(); else reader.nextPage()
+                                    } else {
+                                        if (reader.isRtl) reader.nextPage(); else reader.prevPage()
+                                    }
+                                    return
+                                }
+                                if (Math.abs(dx) > 25 || Math.abs(dy) > 25) return
 
-                            delegate: Item {
-                                property bool isSelected: index === reader.selectedBubbleIndex
-                                property bool hasUnknown: reader.bubbleHasUnknownWords(modelData)
-
-                                readonly property real rawX: modelData.x * overlayLayer.width
-                                readonly property real rawY: modelData.y * overlayLayer.height
-                                readonly property real rawW: modelData.w * overlayLayer.width
-                                readonly property real rawH: modelData.h * overlayLayer.height
-                                readonly property real pad: px(8)
-
-                                x: Math.max(0, Math.round(rawX - pad))
-                                y: Math.max(0, Math.round(rawY - pad))
-                                width: Math.min(overlayLayer.width - x, Math.max(px(48), Math.round(rawW + pad * 2)))
-                                height: Math.min(overlayLayer.height - y, Math.max(px(48), Math.round(rawH + pad * 2)))
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: px(8)
-                                    color: isSelected ? "#221D7BE0" : "transparent"
-                                    border.color: isSelected
-                                        ? "#1D7BE0"
-                                        : (reader.showOutlines ? (hasUnknown ? "#D48806" : "#8FA3BF") : "transparent")
-                                    border.width: isSelected ? 3 : (reader.showOutlines ? (hasUnknown ? 2 : 1) : 0)
+                                if (reader.lookupOpen) {
+                                    reader.closeLookup()
+                                    return
                                 }
 
-                                MouseArea {
-                                    anchors.fill: parent
-                                    onClicked: {
-                                        reader.hudVisible = false
-                                        reader.selectedBubbleIndex = index
+                                var relX = mouse.x / Math.max(1, width)
+                                if (relX < 0.22) {
+                                    if (reader.isRtl) reader.nextPage(); else reader.prevPage()
+                                } else if (relX > 0.78) {
+                                    if (reader.isRtl) reader.prevPage(); else reader.nextPage()
+                                } else {
+                                    reader.hudVisible = !reader.hudVisible
+                                }
+                            }
+                        }
+
+                        Image {
+                            id: pageImage
+                            anchors.fill: parent
+                            anchors.margins: px(2)
+                            fillMode: Image.PreserveAspectFit
+                            source: pageFlick.slice ? pageFlick.slice.imageFileUrl : ""
+                            asynchronous: false
+                            cache: true
+                            smooth: true
+                        }
+
+                        Item {
+                            id: overlayLayer
+                            readonly property real imgW: pageImage.paintedWidth > 0 ? pageImage.paintedWidth : (
+                                pageFlick.slice && pageFlick.slice.width > 0 && pageFlick.slice.height > 0
+                                    ? Math.min(pageImage.width, pageImage.height * (pageFlick.slice.width / pageFlick.slice.height))
+                                    : pageImage.width
+                            )
+                            readonly property real imgH: pageImage.paintedHeight > 0 ? pageImage.paintedHeight : (
+                                pageFlick.slice && pageFlick.slice.width > 0 && pageFlick.slice.height > 0
+                                    ? Math.min(pageImage.height, pageImage.width * (pageFlick.slice.height / pageFlick.slice.width))
+                                    : pageImage.height
+                            )
+                            x: pageImage.x + Math.round((pageImage.width - imgW) / 2)
+                            y: pageImage.y + Math.round((pageImage.height - imgH) / 2)
+                            width: Math.round(imgW)
+                            height: Math.round(imgH)
+
+                            Repeater {
+                                model: reader.bubblesAt(reader.currentPageIndex, reader.currentSliceOffset)
+
+                                delegate: Item {
+                                    id: pgBubble
+                                    property bool isSelected: reader.lookupOpen &&
+                                        reader.selectedPageIndex === reader.currentPageIndex &&
+                                        reader.selectedSliceOffset === reader.currentSliceOffset &&
+                                        index === reader.selectedBubbleIndex
+                                    property bool hasUnknown: reader.bubbleHasUnknownWords(modelData)
+
+                                    readonly property real rawX: modelData.x * overlayLayer.width
+                                    readonly property real rawY: modelData.y * overlayLayer.height
+                                    readonly property real rawW: modelData.w * overlayLayer.width
+                                    readonly property real rawH: modelData.h * overlayLayer.height
+                                    readonly property real pad: px(8)
+
+                                    x: Math.max(0, Math.round(rawX - pad))
+                                    y: Math.max(0, Math.round(rawY - pad))
+                                    width: Math.min(overlayLayer.width - x, Math.max(px(48), Math.round(rawW + pad * 2)))
+                                    height: Math.min(overlayLayer.height - y, Math.max(px(48), Math.round(rawH + pad * 2)))
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: px(8)
+                                        color: isSelected ? "#221D7BE0" : "transparent"
+                                        border.color: isSelected
+                                            ? "#1D7BE0"
+                                            : (reader.showOutlines ? (hasUnknown ? "#D48806" : "#8FA3BF") : "transparent")
+                                        border.width: isSelected ? 3 : (reader.showOutlines ? (hasUnknown ? 2 : 1) : 0)
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
+                                            var mapped = pgBubble.mapToItem(readerStage, 0, pgBubble.height / 2)
+                                            reader.selectBubble(reader.currentPageIndex, reader.currentSliceOffset, index, mapped.y)
+                                        }
                                     }
                                 }
                             }
@@ -355,7 +659,7 @@ Rectangle {
                 }
             }
 
-            // Minimal corner page counter + quick Rotate button when HUD & LookupSheet are hidden
+            // Minimal corner controls when HUD & LookupSheet are hidden
             Row {
                 visible: !reader.hudVisible && !reader.lookupOpen && reader.totalPages > 0
                 anchors.right: parent.right
@@ -364,9 +668,56 @@ Rectangle {
                 spacing: px(10)
                 z: 10
 
+                // Quick 1-tap scroll up/down buttons for comfortable e-ink webtoon reading
                 Rectangle {
+                    visible: reader.scrollMode
+                    width: px(56)
+                    height: px(46)
+                    radius: px(8)
+                    color: "#EEFFFFFF"
+                    border.color: "#CBD4E1"
+                    border.width: 2
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Up"
+                        font.family: "Noto Sans"
+                        font.pixelSize: px(16)
+                        font.bold: true
+                        color: "#16181D"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: reader.scrollWebtoonBy(-Math.round(readerStage.height * 0.72))
+                    }
+                }
+
+                Rectangle {
+                    visible: reader.scrollMode
+                    width: px(64)
+                    height: px(46)
+                    radius: px(8)
+                    color: "#EEFFFFFF"
+                    border.color: "#CBD4E1"
+                    border.width: 2
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Down"
+                        font.family: "Noto Sans"
+                        font.pixelSize: px(16)
+                        font.bold: true
+                        color: "#16181D"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: reader.scrollWebtoonBy(Math.round(readerStage.height * 0.72))
+                    }
+                }
+
+                // Quick Rotate button for standard manga
+                Rectangle {
+                    visible: !reader.scrollMode
                     width: px(92)
-                    height: px(44)
+                    height: px(46)
                     radius: px(8)
                     color: "#EEFFFFFF"
                     border.color: "#CBD4E1"
@@ -387,7 +738,7 @@ Rectangle {
 
                 Rectangle {
                     width: pageBadgeText.implicitWidth + px(24)
-                    height: px(44)
+                    height: px(46)
                     radius: px(8)
                     color: "#EEFFFFFF"
                     border.color: "#CBD4E1"
@@ -397,7 +748,9 @@ Rectangle {
                         id: pageBadgeText
                         anchors.centerIn: parent
                         text: (reader.currentPageIndex + 1) + " / " + reader.totalPages +
-                            (reader.currentSlices().length > 1 ? (" (" + (reader.currentSliceOffset + 1) + "/" + reader.currentSlices().length + ")") : "")
+                            (!reader.scrollMode && reader.currentSlices().length > 1
+                                ? (" (" + (reader.currentSliceOffset + 1) + "/" + reader.currentSlices().length + ")")
+                                : "")
                         font.family: "Noto Sans"
                         font.pixelSize: px(18)
                         font.bold: true
@@ -412,31 +765,36 @@ Rectangle {
             }
         }
 
-        // Interactive word lookup bottom sheet
+        // FLOATING OVERLAY WORD MODAL: Docks opposite the tapped bubble so the comic NEVER scrolls or redraws!
         LookupSheet {
             id: lookupSheet
             visible: reader.lookupOpen
+            z: 30
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: Math.round(parent.height * 0.44)
+            y: reader.lookupDockTop ? 0 : (parent.height - height)
+            height: Math.round(parent.height * 0.48)
+            dockedTop: reader.lookupDockTop
+
             appRoot: reader.appRoot
             bubble: reader.currentSelectedBubble()
             bubbleIndex: Math.max(0, reader.selectedBubbleIndex)
-            bubbleCount: reader.currentBubbles().length
+            bubbleCount: reader.selectedBubblesList().length
             chapterId: reader.chapter ? reader.chapter.id : -1
             chapterLanguage: reader.chapter ? reader.chapter.language : ""
-            entriesMap: reader.currentEntries()
+            entriesMap: reader.selectedEntries()
             vocabRevision: reader.appRoot ? reader.appRoot.vocabRevision : 0
 
-            onCloseRequested: reader.selectedBubbleIndex = -1
+            onCloseRequested: reader.closeLookup()
             onPrevBubbleRequested: {
-                if (reader.currentBubbles().length === 0) return
-                reader.selectedBubbleIndex = (reader.selectedBubbleIndex - 1 + reader.currentBubbles().length) % reader.currentBubbles().length
+                var cnt = reader.selectedBubblesList().length
+                if (cnt === 0) return
+                reader.selectedBubbleIndex = (reader.selectedBubbleIndex - 1 + cnt) % cnt
             }
             onNextBubbleRequested: {
-                if (reader.currentBubbles().length === 0) return
-                reader.selectedBubbleIndex = (reader.selectedBubbleIndex + 1) % reader.currentBubbles().length
+                var cnt = reader.selectedBubblesList().length
+                if (cnt === 0) return
+                reader.selectedBubbleIndex = (reader.selectedBubbleIndex + 1) % cnt
             }
         }
 
@@ -448,7 +806,7 @@ Rectangle {
             anchors.right: parent.right
             height: px(108)
             color: "#FFFFFF"
-            z: 20
+            z: 40
 
             Rectangle {
                 anchors.bottom: parent.bottom
@@ -484,6 +842,7 @@ Rectangle {
                         onClicked: {
                             reader.sendProgressNow()
                             reader.hudVisible = false
+                            reader.closeLookup()
                             reader.manualRotation = 0
                             reader.zoomMode = "fitPage"
                             if (appRoot) appRoot.activeScreen = "library"
@@ -493,11 +852,11 @@ Rectangle {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(px(160), readerStage.width - px(900))
+                    width: Math.max(px(120), readerStage.width - px(980))
                     elide: Text.ElideRight
                     text: reader.chapter ? (reader.chapter.title || reader.chapter.titleEn || ("Chapter " + reader.chapter.id)) : ""
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(24)
+                    font.family: "Noto Sans SC"
+                    font.pixelSize: px(23)
                     font.bold: true
                     color: "#16181D"
                 }
@@ -509,8 +868,31 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: px(10)
 
+                // Toggle Webtoon Scroll vs Paged Manga
                 Rectangle {
-                    width: px(116)
+                    width: px(112)
+                    height: px(56)
+                    radius: px(10)
+                    color: reader.scrollMode ? "#1D7BE0" : "#F5F7FA"
+                    border.color: reader.scrollMode ? "#1D7BE0" : "#CBD4E1"
+                    border.width: 2
+                    Text {
+                        anchors.centerIn: parent
+                        text: reader.scrollMode ? "Scroll" : "Pages"
+                        font.family: "Noto Sans"
+                        font.pixelSize: px(19)
+                        font.bold: true
+                        color: reader.scrollMode ? "#FFFFFF" : "#16181D"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: reader.toggleScrollMode()
+                    }
+                }
+
+                Rectangle {
+                    visible: !reader.scrollMode
+                    width: px(108)
                     height: px(56)
                     radius: px(10)
                     color: reader.rotatedSideways ? "#1D7BE0" : "#F5F7FA"
@@ -520,7 +902,7 @@ Rectangle {
                         anchors.centerIn: parent
                         text: reader.manualRotation === 0 ? "Rotate" : (reader.manualRotation + "°")
                         font.family: "Noto Sans"
-                        font.pixelSize: px(19)
+                        font.pixelSize: px(18)
                         font.bold: true
                         color: reader.rotatedSideways ? "#FFFFFF" : "#16181D"
                     }
@@ -531,7 +913,8 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(124)
+                    visible: !reader.scrollMode
+                    width: px(120)
                     height: px(56)
                     radius: px(10)
                     color: reader.zoomMode === "fitWidth" ? "#1D7BE0" : "#F5F7FA"
@@ -541,7 +924,7 @@ Rectangle {
                         anchors.centerIn: parent
                         text: reader.zoomMode === "fitWidth" ? "Fit Width" : "Fit Page"
                         font.family: "Noto Sans"
-                        font.pixelSize: px(19)
+                        font.pixelSize: px(18)
                         font.bold: true
                         color: reader.zoomMode === "fitWidth" ? "#FFFFFF" : "#16181D"
                     }
@@ -552,7 +935,7 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(128)
+                    width: px(124)
                     height: px(56)
                     radius: px(10)
                     color: reader.showOutlines ? "#E8F3FF" : "#F5F7FA"
@@ -576,7 +959,8 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(84)
+                    visible: !reader.scrollMode
+                    width: px(80)
                     height: px(56)
                     radius: px(10)
                     color: "#F5F7FA"
@@ -586,7 +970,7 @@ Rectangle {
                         anchors.centerIn: parent
                         text: reader.isRtl ? "RTL" : "LTR"
                         font.family: "Noto Sans"
-                        font.pixelSize: px(19)
+                        font.pixelSize: px(18)
                         font.bold: true
                         color: "#16181D"
                     }
@@ -600,7 +984,7 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(162)
+                    width: px(158)
                     height: px(56)
                     radius: px(10)
                     color: (reader.cachedPageCount >= reader.totalPages && reader.totalPages > 0) ? "#E8F7EF" : "#FFF7E6"
@@ -637,7 +1021,7 @@ Rectangle {
             anchors.right: parent.right
             height: px(112)
             color: "#FFFFFF"
-            z: 20
+            z: 40
 
             Rectangle {
                 anchors.top: parent.top
@@ -670,11 +1054,10 @@ Rectangle {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: reader.prevPage()
+                        onClicked: reader.goToPage(reader.currentPageIndex - 1, 0)
                     }
                 }
 
-                // Tappable progress bar
                 Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width - px(460)
@@ -704,7 +1087,7 @@ Rectangle {
 
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: {
+                        onClicked: function(mouse) {
                             if (reader.totalPages <= 1) return
                             var ratio = Math.max(0, Math.min(1, mouse.x / Math.max(1, width)))
                             var target = Math.round(ratio * (reader.totalPages - 1))
@@ -740,7 +1123,7 @@ Rectangle {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: reader.nextPage()
+                        onClicked: reader.goToPage(reader.currentPageIndex + 1, 0)
                     }
                 }
             }

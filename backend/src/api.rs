@@ -1,9 +1,11 @@
 use crate::config::resolve_api_url;
 use crate::protocol::{
-    AppConfig, CharacterPracticePayload, ComicChaptersResponse, ComicDictionaryEntry,
-    ComicDictionaryExample, ComicLibraryResponse, PracticeCharacterItem, QueuedStudyReview,
-    RawApiComicPackage, SaveVocabularyRequest, StartStudySessionRequest, StudyCard,
-    StudyDeckSummary, StudySessionPayload, StudySummaryPayload, UpdateProgressRequest,
+    AppConfig, CharacterPracticePayload, ComicChaptersResponse, ComicLibraryResponse,
+    PracticeCharacterItem, QueuedStudyReview, RawApiComicPackage, RichBreakdownChar,
+    RichCharacterComponent, RichCharacterInfo, RichSupplementalGroup, RichTopWord,
+    RichWordDetails, RichWordExample, RichWordSense, SaveVocabularyRequest,
+    StartStudySessionRequest, StudyCard, StudyDeckSummary, StudySessionPayload,
+    StudySummaryPayload, UpdateProgressRequest,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -376,11 +378,33 @@ impl LexiriseClient {
         Ok(())
     }
 
-    pub fn lookup_dictionary(
+    pub fn fetch_vocabulary_notes(&self, vocabulary_id: i64) -> Option<String> {
+        let path = format!("/v1/vocabulary/{vocabulary_id}");
+        let mut resp = self
+            .agent
+            .get(&self.url(&path))
+            .header("Authorization", &self.auth_header())
+            .call()
+            .ok()?;
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            return None;
+        }
+        let body = resp.body_mut().read_to_string().ok()?;
+        let parsed: Value = serde_json::from_str(&body).ok()?;
+        parsed
+            .get("notes")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn lookup_dictionary_rich(
         &self,
         language: &str,
         text: &str,
-    ) -> Result<ComicDictionaryEntry> {
+        vocabulary_id: Option<i64>,
+    ) -> Result<RichWordDetails> {
         #[derive(Serialize)]
         struct Body<'a> {
             language: &'a str,
@@ -394,7 +418,11 @@ impl LexiriseClient {
             .send_json(&Body { language, text })
             .context("failed to call dictionary lookup")?;
         let status = resp.status().as_u16();
-        let body = resp.body_mut().read_to_string()?;
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_string()?;
         Self::check_status(status, &body, "dictionary lookup")?;
 
         let raw: Value = serde_json::from_str(&body).context("invalid dictionary lookup JSON")?;
@@ -413,70 +441,371 @@ impl LexiriseClient {
             .and_then(|v| v.as_str())
             .unwrap_or(language)
             .to_string();
+
         let reading = raw
             .get("transliteration")
             .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
             .or_else(|| {
                 raw.get("multipleReadings")
                     .and_then(|m| m.get("primary"))
                     .and_then(|v| v.as_str())
-                    .map(|s| s.to_string())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
             });
 
-        let mut definitions = Vec::new();
-        let mut part_of_speech = Vec::new();
-        let mut examples = Vec::new();
+        let mut alternative_readings: Vec<String> = Vec::new();
+        if let Some(alts) = raw
+            .get("multipleReadings")
+            .and_then(|m| m.get("alternatives"))
+            .and_then(|v| v.as_array())
+        {
+            for item in alts {
+                let r = item
+                    .as_str()
+                    .or_else(|| item.get("reading").and_then(|v| v.as_str()))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(r) = r {
+                    if reading.as_deref() != Some(r)
+                        && !alternative_readings.iter().any(|x| x == r)
+                        && alternative_readings.len() < 5
+                    {
+                        alternative_readings.push(r.to_string());
+                    }
+                }
+            }
+        }
 
-        if let Some(arr) = raw.get("translations").and_then(|v| v.as_array()) {
-            for item in arr {
-                if let Some(tr) = item.get("translation").and_then(|v| v.as_str()) {
-                    let trimmed = tr.trim();
-                    if !trimmed.is_empty() && !definitions.iter().any(|d| d == trimmed) {
-                        definitions.push(trimmed.to_string());
-                    }
-                }
-                if let Some(pos_arr) = item.get("part_of_speech").and_then(|v| v.as_array()) {
-                    for p in pos_arr {
-                        if let Some(ps) = p.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                            if !part_of_speech.iter().any(|x| x == ps) {
-                                part_of_speech.push(ps.to_string());
-                            }
-                        }
-                    }
-                }
-                if let Some(ex_arr) = item.get("examples").and_then(|v| v.as_array()) {
-                    for ex in ex_arr {
-                        if examples.len() >= 2 {
-                            break;
-                        }
-                        if let (Some(t), Some(tr)) = (
-                            ex.get("text").and_then(|v| v.as_str()),
-                            ex.get("translation").and_then(|v| v.as_str()),
-                        ) {
-                            examples.push(ComicDictionaryExample {
-                                text: t.to_string(),
-                                translation: tr.to_string(),
-                            });
-                        }
+        let mut other_forms: Vec<String> = Vec::new();
+        if let Some(forms) = raw.get("sharedCharacterForms").and_then(|v| v.as_array()) {
+            for f in forms {
+                if let Some(s) = f.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if s != word && !other_forms.iter().any(|x| x == s) && other_forms.len() < 4 {
+                        other_forms.push(s.to_string());
                     }
                 }
             }
         }
 
         let rank = raw.get("rank").and_then(|v| v.as_i64());
+        let frequency_score = raw.get("frequency_score").and_then(|v| v.as_f64());
 
-        Ok(ComicDictionaryEntry {
+        let mut system_tags: Vec<String> = Vec::new();
+        if let Some(tags) = raw.get("system_tags").and_then(|v| v.as_array()) {
+            for tag in tags {
+                if let Some(s) = tag.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if system_tags.len() < 6 {
+                        system_tags.push(s.to_string());
+                    }
+                }
+            }
+        }
+
+        let mut definitions = Vec::new();
+        let mut part_of_speech = Vec::new();
+        let mut senses = Vec::new();
+        let mut examples = Vec::new();
+
+        if let Some(arr) = raw.get("translations").and_then(|v| v.as_array()) {
+            for item in arr {
+                let translation = item
+                    .get("translation")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                let mut sense_pos = Vec::new();
+                if let Some(pos_arr) = item.get("part_of_speech").and_then(|v| v.as_array()) {
+                    for p in pos_arr {
+                        if let Some(ps) = p.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            if !sense_pos.iter().any(|x| x == ps) {
+                                sense_pos.push(ps.to_string());
+                            }
+                            if !part_of_speech.iter().any(|x| x == ps) && part_of_speech.len() < 6 {
+                                part_of_speech.push(ps.to_string());
+                            }
+                        }
+                    }
+                }
+                let mut labels = Vec::new();
+                if let Some(lab_arr) = item.get("labels").and_then(|v| v.as_array()) {
+                    for l in lab_arr {
+                        if let Some(ls) = l.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            if labels.len() < 4 {
+                                labels.push(ls.to_string());
+                            }
+                        }
+                    }
+                }
+                let sense_reading = item
+                    .get("reading")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let sense_notes = item
+                    .get("notes")
+                    .or_else(|| item.get("usage_notes"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+
+                if !translation.is_empty() {
+                    if !definitions.iter().any(|d| d == translation) && definitions.len() < 10 {
+                        definitions.push(translation.to_string());
+                    }
+                    if senses.len() < 10 {
+                        senses.push(RichWordSense {
+                            translation: translation.to_string(),
+                            part_of_speech: sense_pos,
+                            reading: sense_reading,
+                            labels,
+                            notes: sense_notes,
+                        });
+                    }
+                }
+
+                if let Some(ex_arr) = item.get("examples").and_then(|v| v.as_array()) {
+                    for ex in ex_arr {
+                        if examples.len() >= 6 {
+                            break;
+                        }
+                        if let (Some(t), Some(tr)) = (
+                            ex.get("text").and_then(|v| v.as_str()).map(str::trim),
+                            ex.get("translation").and_then(|v| v.as_str()).map(str::trim),
+                        ) {
+                            if !t.is_empty()
+                                && !tr.is_empty()
+                                && !examples.iter().any(|e: &RichWordExample| e.text == t)
+                            {
+                                let ex_reading = ex
+                                    .get("reading")
+                                    .or_else(|| ex.get("transliteration"))
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty());
+                                examples.push(RichWordExample {
+                                    text: t.to_string(),
+                                    translation: tr.to_string(),
+                                    reading: ex_reading,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let origin = raw.get("origin").and_then(|v| {
+            if let Some(s) = v.as_str() {
+                let t = s.trim();
+                if !t.is_empty() {
+                    return Some(t.to_string());
+                }
+            }
+            if let Some(obj) = v.as_object() {
+                let mut parts = Vec::new();
+                if let Some(src_lang) = obj.get("sourceLanguage").and_then(|x| x.as_str()) {
+                    parts.push(format!("From {src_lang}"));
+                }
+                if let Some(term) = obj.get("sourceTerm").and_then(|x| x.as_str()) {
+                    parts.push(term.to_string());
+                }
+                if let Some(meaning) = obj.get("meaning").and_then(|x| x.as_str()) {
+                    parts.push(format!("(\"{meaning}\")"));
+                }
+                if !parts.is_empty() {
+                    return Some(parts.join(" "));
+                }
+            }
+            None
+        });
+
+        let mut breakdown = Vec::new();
+        if let Some(arr) = raw.get("breakdown").and_then(|v| v.as_array()) {
+            for b in arr.iter().take(12) {
+                if let Some(t) = b.get("text").and_then(|v| v.as_str()) {
+                    breakdown.push(RichBreakdownChar {
+                        text: t.to_string(),
+                        entry_id: b.get("entryId").and_then(|v| v.as_i64()),
+                        is_word_like: b
+                            .get("isWordLike")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(true),
+                    });
+                }
+            }
+        }
+
+        let character_info = raw.get("characterInfo").and_then(|ci| {
+            let obj = ci.as_object()?;
+            let ch = obj
+                .get("character")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&word)
+                .to_string();
+            let hint = obj
+                .get("hint")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let radical = obj
+                .get("radical")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let stroke_count = obj
+                .get("strokeCount")
+                .or_else(|| obj.get("stroke_count"))
+                .and_then(|v| v.as_i64())
+                .or_else(|| {
+                    obj.get("images")
+                        .and_then(|v| v.as_array())
+                        .and_then(|imgs| {
+                            imgs.iter().find_map(|im| {
+                                im.get("strokes")
+                                    .and_then(|s| s.as_array())
+                                    .map(|s| s.len() as i64)
+                            })
+                        })
+                });
+            let mut components = Vec::new();
+            if let Some(comps) = obj.get("components").and_then(|v| v.as_array()) {
+                for c in comps.iter().take(8) {
+                    if let Some(cc) = c.get("character").and_then(|v| v.as_str()) {
+                        let types = c
+                            .get("type")
+                            .or_else(|| c.get("types"))
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        let c_hint = c
+                            .get("hint")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                        components.push(RichCharacterComponent {
+                            character: cc.to_string(),
+                            types,
+                            hint: c_hint,
+                        });
+                    }
+                }
+            }
+            let mut top_words = Vec::new();
+            let raw_top = obj
+                .get("topWords")
+                .or_else(|| obj.get("top_words"))
+                .and_then(|v| v.as_array());
+            if let Some(tws) = raw_top {
+                for tw in tws.iter().take(8) {
+                    let w = tw.get("word").and_then(|v| v.as_str()).unwrap_or("");
+                    let g = tw
+                        .get("gloss")
+                        .or_else(|| tw.get("translation"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if !w.is_empty() {
+                        top_words.push(RichTopWord {
+                            word: w.to_string(),
+                            reading: tw
+                                .get("reading")
+                                .or_else(|| tw.get("transliteration"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string()),
+                            gloss: g.to_string(),
+                        });
+                    }
+                }
+            }
+
+            if hint.is_none()
+                && radical.is_none()
+                && stroke_count.is_none()
+                && components.is_empty()
+                && top_words.is_empty()
+            {
+                return None;
+            }
+            Some(RichCharacterInfo {
+                character: ch,
+                hint,
+                stroke_count,
+                radical,
+                components,
+                top_words,
+            })
+        });
+
+        let mut supplemental: Vec<RichSupplementalGroup> = Vec::new();
+        if let Some(sup_arr) = raw.get("supplementalEntries").and_then(|v| v.as_array()) {
+            for entry in sup_arr.iter().take(6) {
+                let dict_name = entry
+                    .get("dictionaryTitle")
+                    .or_else(|| entry.get("dictionaryName"))
+                    .or_else(|| entry.get("dictionary"))
+                    .or_else(|| entry.get("source"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Dictionary")
+                    .trim()
+                    .to_string();
+                let mut defs = Vec::new();
+                if let Some(d_arr) = entry
+                    .get("definitions")
+                    .or_else(|| entry.get("glossary"))
+                    .and_then(|v| v.as_array())
+                {
+                    for d in d_arr.iter().take(4) {
+                        if let Some(s) = d.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            defs.push(s.chars().take(200).collect());
+                        }
+                    }
+                }
+                if defs.is_empty() {
+                    continue;
+                }
+                if let Some(existing) = supplemental.iter_mut().find(|g| g.dictionary == dict_name) {
+                    for d in defs {
+                        if existing.definitions.len() < 4 && !existing.definitions.contains(&d) {
+                            existing.definitions.push(d);
+                        }
+                    }
+                } else if supplemental.len() < 3 {
+                    supplemental.push(RichSupplementalGroup {
+                        dictionary: dict_name,
+                        definitions: defs,
+                    });
+                }
+            }
+        }
+
+        let notes = vocabulary_id
+            .filter(|&vid| vid > 0)
+            .and_then(|vid| self.fetch_vocabulary_notes(vid));
+
+        Ok(RichWordDetails {
             id,
             word,
             lang,
             reading,
-            definitions,
-            part_of_speech,
+            alternative_readings,
+            other_forms,
             rank,
-            proficiency: 0,
-            vocabulary_id: None,
+            frequency_score,
+            system_tags,
+            part_of_speech,
+            definitions,
+            senses,
             examples,
+            origin,
+            breakdown,
+            character_info,
+            supplemental,
+            notes,
         })
     }
 

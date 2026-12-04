@@ -20,10 +20,8 @@ Rectangle {
 
     // Stylus / eraser / palm rejection controls
     property bool manualEraser: false
-    property bool allowFingerDraw: false
-    property bool pointerIsEraser: false
     readonly property bool hardwareEraser: !!(appRoot && appRoot.stylusTool === "eraser")
-    readonly property bool isErasing: manualEraser || hardwareEraser || pointerIsEraser
+    readonly property bool isErasing: manualEraser || hardwareEraser
 
     // Stroke history: array of { w, minX, maxX, minY, maxY, pts: [{x, y, w}] }
     property var strokes: []
@@ -390,57 +388,30 @@ Rectangle {
         }
     }
 
-    // Native Marker stylus handler (accepts Stylus + xochitl's Marker mouse dispatch; rejects TouchScreen palm touches!)
-    PointHandler {
-        id: stylusHandler
-        target: null
-        acceptedDevices: PointerDevice.Stylus | PointerDevice.Mouse | PointerDevice.Airbrush | PointerDevice.Puck
-        acceptedPointerTypes: PointerDevice.AllPointerTypes
+    // Primary Marker & touch drawing area (MouseArea receives xochitl's Marker & touch events reliably)
+    MouseArea {
+        id: drawArea
+        anchors.fill: parent
+        z: 10
+        preventStealing: true
 
-        function checkEraser() {
-            if (point && point.device && point.device.pointerType === PointerDevice.Eraser) {
-                pad.pointerIsEraser = true
-                return true
-            }
-            pad.pointerIsEraser = false
-            return pad.manualEraser || pad.hardwareEraser
+        onPressed: function(mouse) {
+            var erasing = pad.isErasing
+            pad.beginStroke(mouse.x, mouse.y, 0.55, erasing)
         }
 
-        onActiveChanged: {
-            if (active) {
-                var erasing = checkEraser()
-                pad.beginStroke(point.position.x, point.position.y, point.pressure, erasing)
-            } else {
-                pad.pointerIsEraser = false
-                pad.finishStroke()
-            }
+        onPositionChanged: function(mouse) {
+            if (!pressed) return
+            var erasing = pad.isErasing
+            pad.extendStroke(mouse.x, mouse.y, 0.55, erasing)
         }
 
-        onPointChanged: {
-            if (!active) return
-            var erasing = checkEraser()
-            pad.extendStroke(point.position.x, point.position.y, point.pressure, erasing)
-        }
-    }
-
-    // Optional finger drawing (disabled by default for full palm rejection)
-    PointHandler {
-        id: fingerHandler
-        target: null
-        enabled: pad.allowFingerDraw
-        acceptedDevices: PointerDevice.TouchScreen
-
-        onActiveChanged: {
-            if (active) {
-                pad.beginStroke(point.position.x, point.position.y, 0.5, pad.manualEraser)
-            } else {
-                pad.finishStroke()
-            }
+        onReleased: function(mouse) {
+            pad.finishStroke()
         }
 
-        onPointChanged: {
-            if (!active) return
-            pad.extendStroke(point.position.x, point.position.y, 0.5, pad.manualEraser)
+        onCanceled: {
+            pad.finishStroke()
         }
     }
 }

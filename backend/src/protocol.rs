@@ -183,6 +183,8 @@ pub struct ExplainContextRequest {
 pub struct LookupOnlineRequest {
     pub language: String,
     pub text: String,
+    #[serde(default)]
+    pub vocabulary_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -612,12 +614,97 @@ pub struct ContextExplanationPayload {
     pub error: Option<String>,
 }
 
+// Rich word details matching Lexirise Web's WordPopover tabs
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichWordSense {
+    pub translation: String,
+    pub part_of_speech: Vec<String>,
+    pub reading: Option<String>,
+    pub labels: Vec<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichWordExample {
+    pub text: String,
+    pub translation: String,
+    pub reading: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichBreakdownChar {
+    pub text: String,
+    pub entry_id: Option<i64>,
+    pub is_word_like: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichCharacterComponent {
+    pub character: String,
+    pub types: Vec<String>,
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichTopWord {
+    pub word: String,
+    pub reading: Option<String>,
+    pub gloss: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichCharacterInfo {
+    pub character: String,
+    pub hint: Option<String>,
+    pub stroke_count: Option<i64>,
+    pub radical: Option<String>,
+    pub components: Vec<RichCharacterComponent>,
+    pub top_words: Vec<RichTopWord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichSupplementalGroup {
+    pub dictionary: String,
+    pub definitions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RichWordDetails {
+    pub id: i64,
+    pub word: String,
+    pub lang: String,
+    pub reading: Option<String>,
+    pub alternative_readings: Vec<String>,
+    pub other_forms: Vec<String>,
+    pub rank: Option<i64>,
+    pub frequency_score: Option<f64>,
+    pub system_tags: Vec<String>,
+    pub part_of_speech: Vec<String>,
+    pub definitions: Vec<String>,
+    pub senses: Vec<RichWordSense>,
+    pub examples: Vec<RichWordExample>,
+    pub origin: Option<String>,
+    pub breakdown: Vec<RichBreakdownChar>,
+    pub character_info: Option<RichCharacterInfo>,
+    pub supplemental: Vec<RichSupplementalGroup>,
+    pub notes: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OnlineLookupPayload {
     pub ok: bool,
     pub surface: String,
-    pub entry: Option<ComicDictionaryEntry>,
+    pub details: Option<RichWordDetails>,
     pub error: Option<String>,
 }
 

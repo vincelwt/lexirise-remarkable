@@ -22,8 +22,9 @@ use crate::protocol::{
     FetchCharacterPracticeRequest, FetchLibraryRequest, FetchStudySummaryRequest, GetPageRequest,
     LibraryMessagePayload, LookupOnlineRequest, OnlineLookupPayload, OpenChapterRequest,
     PageReadyPayload, PairResultPayload, QueuedStudyReview, RawApiComicPackage, ReaderSlice,
-    ReviewAckPayload, SaveConfigRequest, SaveVocabularyRequest, StartStudySessionRequest,
-    StatePayload, SubmitStudyReviewRequest, SyncStatusPayload, ThumbnailReadyPayload,
+    ReviewAckPayload, RichWordDetails, SaveConfigRequest, SaveVocabularyRequest,
+    StartStudySessionRequest, StatePayload, SubmitStudyReviewRequest, SyncStatusPayload,
+    ThumbnailReadyPayload,
     UpdateProgressRequest, UpdateVocabProficiencyRequest, VocabProficiencyAckPayload,
     VocabUpdatedPayload, MSG_IN_CLAIM_PAIR_CODE, MSG_IN_DELETE_CHAPTER_CACHE,
     MSG_IN_DISCONNECT_ACCOUNT, MSG_IN_DOWNLOAD_FULL_CHAPTER, MSG_IN_EXPLAIN_CONTEXT,
@@ -62,6 +63,8 @@ struct SharedState {
     in_flight_pages: Mutex<HashSet<(i64, usize)>>,
     /// Tracks series_ids whose thumbnails are currently downloading.
     in_flight_thumbs: Mutex<HashSet<i64>>,
+    /// In-memory cache of enriched dictionary lookups so re-tapping a word is instant.
+    word_details_cache: Mutex<HashMap<String, RichWordDetails>>,
     /// Incremented whenever a new chapter opens so stale prefetch workers stop immediately.
     chapter_gen: AtomicU64,
 }
@@ -130,6 +133,7 @@ fn main() -> Result<()> {
         active_package: Mutex::new(None),
         in_flight_pages: Mutex::new(HashSet::new()),
         in_flight_thumbs: Mutex::new(HashSet::new()),
+        word_details_cache: Mutex::new(HashMap::new()),
         chapter_gen: AtomicU64::new(1),
     });
 
@@ -853,12 +857,13 @@ fn handle_open_chapter(state: Arc<SharedState>, sender: AppLoadSender, req: Open
     let is_webtoon = slices.len() > 1
         || pkg
             .pages
-            .get(start_page)
-            .and_then(|p| match (p.width, p.height) {
-                (Some(w), Some(h)) if w > 0 => Some((h as f64 / w as f64) > 2.2),
-                _ => None,
-            })
-            .unwrap_or(false);
+            .iter()
+            .skip(start_page)
+            .take(3)
+            .any(|p| match (p.width, p.height) {
+                (Some(w), Some(h)) if w > 0 => (h as f64 / w as f64) > 1.75,
+                _ => false,
+            });
 
     // 1. Send tiny ChapterOpened header (< 1 KB) -> immediately opens Reader UI!
     let _ = sender.send_json(
@@ -1044,6 +1049,21 @@ fn handle_save_vocabulary(
         }
     };
 
+    // If the user saved updated notes for this word, reflect it in the in-memory lookup cache.
+    if req.notes.is_some() {
+        let key_surface = format!("{}:{}", req.language.trim(), req.surface.trim());
+        let mut cache = state.word_details_cache.lock().expect("word cache lock");
+        if let Some(entry) = cache.get_mut(&key_surface) {
+            entry.notes = req.notes.clone();
+        }
+        if let Some(lemma) = req.lemma.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let key_lemma = format!("{}:{}", req.language.trim(), lemma);
+            if let Some(entry) = cache.get_mut(&key_lemma) {
+                entry.notes = req.notes.clone();
+            }
+        }
+    }
+
     let _ = sender.send_json(
         MSG_OUT_VOCAB_UPDATED,
         &VocabUpdatedPayload {
@@ -1100,21 +1120,56 @@ fn handle_explain_context(
 }
 
 fn handle_lookup_online(state: &SharedState, sender: &AppLoadSender, req: LookupOnlineRequest) {
+    let cache_key = format!("{}:{}", req.language.trim(), req.text.trim());
+    if let Some(cached) = state
+        .word_details_cache
+        .lock()
+        .expect("word cache lock")
+        .get(&cache_key)
+        .cloned()
+    {
+        let _ = sender.send_json(
+            MSG_OUT_ONLINE_LOOKUP,
+            &OnlineLookupPayload {
+                ok: true,
+                surface: req.text,
+                details: Some(cached),
+                error: None,
+            },
+        );
+        return;
+    }
+
     let cfg = state.snapshot_config();
     let res = LexiriseClient::from_config(&cfg)
-        .and_then(|client| client.lookup_dictionary(&req.language, &req.text));
+        .and_then(|client| client.lookup_dictionary_rich(&req.language, &req.text, req.vocabulary_id));
 
     match res {
-        Ok(entry) => {
-            let _ = sender.send_json(
-                MSG_OUT_ONLINE_LOOKUP,
-                &OnlineLookupPayload {
-                    ok: true,
-                    surface: req.text,
-                    entry: Some(entry),
-                    error: None,
-                },
-            );
+        Ok(mut details) => {
+            // Keep payload strictly below AppLoad's 56 KB message limit.
+            let mut payload = OnlineLookupPayload {
+                ok: true,
+                surface: req.text.clone(),
+                details: Some(details.clone()),
+                error: None,
+            };
+            let target_bytes = MAX_SAFE_OUTBOUND_BYTES.saturating_sub(4096);
+            if serde_json::to_vec(&payload).map(|v| v.len()).unwrap_or(0) > target_bytes {
+                details.supplemental.clear();
+                details.examples.truncate(3);
+                if let Some(ci) = details.character_info.as_mut() {
+                    ci.top_words.truncate(4);
+                }
+                payload.details = Some(details.clone());
+            }
+            {
+                let mut cache = state.word_details_cache.lock().expect("word cache lock");
+                if cache.len() >= 150 {
+                    cache.clear();
+                }
+                cache.insert(cache_key, details);
+            }
+            let _ = sender.send_json(MSG_OUT_ONLINE_LOOKUP, &payload);
         }
         Err(err) => {
             let _ = sender.send_json(
@@ -1122,7 +1177,7 @@ fn handle_lookup_online(state: &SharedState, sender: &AppLoadSender, req: Lookup
                 &OnlineLookupPayload {
                     ok: false,
                     surface: req.text,
-                    entry: None,
+                    details: None,
                     error: Some(err.to_string()),
                 },
             );

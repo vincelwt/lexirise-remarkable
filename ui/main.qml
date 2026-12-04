@@ -98,11 +98,13 @@ Rectangle {
     property int pageRevision: 0
     property int vocabRevision: 0
 
-    // Lookup transient results (forwarded to LookupSheet)
+    // Lookup transient results & in-session word detail cache (forwarded to LookupSheet)
     property var contextResult: null
     property bool contextLoading: false
     property var onlineLookupResult: null
     property bool onlineLookupLoading: false
+    property var wordDetailsCache: ({})
+    property int wordDetailsRevision: 0
 
     function send(type, obj) {
         endpoint.sendMessage(type, obj ? JSON.stringify(obj) : "{}")
@@ -227,6 +229,22 @@ Rectangle {
         send(msgGetPage, {
             chapterId: chapterId,
             pageIndex: pageIndex
+        })
+    }
+
+    function lookupWordDetails(language, text, vocabularyId) {
+        if (!language || !text) return
+        var key = language + ":" + text
+        if (wordDetailsCache && wordDetailsCache[key]) {
+            onlineLookupLoading = false
+            onlineLookupResult = { ok: true, surface: text, details: wordDetailsCache[key], error: null }
+            return
+        }
+        onlineLookupLoading = true
+        send(msgLookupOnline, {
+            language: language,
+            text: text,
+            vocabularyId: (vocabularyId !== null && vocabularyId !== undefined) ? vocabularyId : null
         })
     }
 
@@ -372,9 +390,17 @@ Rectangle {
                 root.contextLoading = false
                 root.contextResult = data
             } else if (type === 107) {
-                // MSG_OUT_ONLINE_LOOKUP
+                // MSG_OUT_ONLINE_LOOKUP (rich word details for Lexirise Web-style modal tabs)
                 root.onlineLookupLoading = false
                 root.onlineLookupResult = data
+                if (data.ok && data.details && data.surface) {
+                    var langKey = (data.details.lang || "") + ":" + data.surface
+                    root.wordDetailsCache[langKey] = data.details
+                    if (data.details.word && data.details.word !== data.surface) {
+                        root.wordDetailsCache[(data.details.lang || "") + ":" + data.details.word] = data.details
+                    }
+                    root.wordDetailsRevision = root.wordDetailsRevision + 1
+                }
             } else if (type === 108) {
                 // MSG_OUT_SYNC_STATUS
                 root.pendingSyncCount = data.pendingCount || 0
