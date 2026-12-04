@@ -388,6 +388,14 @@ Rectangle {
         }
     }
 
+    Timer {
+        id: stateRetryTimer
+        interval: 600
+        repeat: true
+        running: !root.stateLoaded
+        onTriggered: root.send(root.msgGetState, {})
+    }
+
     Component.onCompleted: {
         send(msgGetState, {})
     }
@@ -396,7 +404,7 @@ Rectangle {
     PairView {
         id: pairView
         anchors.fill: parent
-        visible: root.stateLoaded && !root.isPaired
+        visible: !root.isPaired
         appRoot: root
     }
 
