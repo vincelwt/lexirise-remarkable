@@ -5,10 +5,23 @@ Rectangle {
     id: pad
     property var appRoot
     color: "#FFFFFF"
-    border.color: isErasing ? "#D94126" : (activeBorder ? "#1D7BE0" : "#C5CEDB")
+    border.color: isErasing ? "#D94126" : (activeBorder ? "#1D7BE0" : inactiveBorderColor)
     border.width: (isErasing || activeBorder) ? 3 : 2
     radius: 10
     clip: true
+
+    // E-ink handwriting guide colours and widths (neutral greys avoid Gallery 3 colour dithering)
+    readonly property string inactiveBorderColor: "#6E6E6E"
+    readonly property string ghostTextColor: "#787878"
+    readonly property string guideBaseLineColor: "#808080"
+    readonly property string guidePrimaryColor: "#949494"
+    readonly property string guideSecondaryColor: "#AAAAAA"
+
+    readonly property real guideCrossWidth: 2.5
+    readonly property real guideDiagonalWidth: 1.5
+    readonly property real guideTopLineWidth: 1.5
+    readonly property real guideMidLineWidth: 2
+    readonly property real guideBaseLineWidth: 2.5
 
     // "tianzi" | "lined" | "blank"
     property string guideType: "tianzi"
@@ -221,8 +234,17 @@ Rectangle {
 
                 if (pad.guideType === "tianzi") {
                     ctx.save()
-                    ctx.strokeStyle = "#CBD4E1"
-                    ctx.lineWidth = 1.5
+                    ctx.strokeStyle = pad.guideSecondaryColor
+                    ctx.lineWidth = pad.guideDiagonalWidth
+                    ctx.beginPath()
+                    ctx.moveTo(8, 8)
+                    ctx.lineTo(width - 8, height - 8)
+                    ctx.moveTo(width - 8, 8)
+                    ctx.lineTo(8, height - 8)
+                    ctx.stroke()
+
+                    ctx.strokeStyle = pad.guidePrimaryColor
+                    ctx.lineWidth = pad.guideCrossWidth
 
                     var dash = 8
                     var gap = 7
@@ -239,15 +261,6 @@ Rectangle {
                         ctx.lineTo(Math.min(width - 6, x + dash), cy)
                     }
                     ctx.stroke()
-
-                    ctx.strokeStyle = "#E4EAF2"
-                    ctx.lineWidth = 1
-                    ctx.beginPath()
-                    ctx.moveTo(8, 8)
-                    ctx.lineTo(width - 8, height - 8)
-                    ctx.moveTo(width - 8, 8)
-                    ctx.lineTo(8, height - 8)
-                    ctx.stroke()
                     ctx.restore()
                 } else if (pad.guideType === "lined") {
                     ctx.save()
@@ -257,15 +270,15 @@ Rectangle {
                     var midLine = Math.round(height * 0.52)
                     var baseLine = Math.round(height * 0.78)
 
-                    ctx.strokeStyle = "#E5EAF1"
-                    ctx.lineWidth = 1.5
+                    ctx.strokeStyle = pad.guideSecondaryColor
+                    ctx.lineWidth = pad.guideTopLineWidth
                     ctx.beginPath()
                     ctx.moveTo(left, topLine)
                     ctx.lineTo(right, topLine)
                     ctx.stroke()
 
-                    ctx.strokeStyle = "#CBD4E1"
-                    ctx.lineWidth = 1.5
+                    ctx.strokeStyle = pad.guidePrimaryColor
+                    ctx.lineWidth = pad.guideMidLineWidth
                     ctx.beginPath()
                     for (var lx = left; lx < right; lx += 16) {
                         ctx.moveTo(lx, midLine)
@@ -273,8 +286,8 @@ Rectangle {
                     }
                     ctx.stroke()
 
-                    ctx.strokeStyle = "#9AA7BA"
-                    ctx.lineWidth = 2
+                    ctx.strokeStyle = pad.guideBaseLineColor
+                    ctx.lineWidth = pad.guideBaseLineWidth
                     ctx.beginPath()
                     ctx.moveTo(left, baseLine)
                     ctx.lineTo(right, baseLine)
@@ -291,7 +304,7 @@ Rectangle {
             text: pad.ghostText
             font.family: "Noto Sans SC"
             font.pixelSize: Math.round(Math.min(pad.width, pad.height) * 0.68)
-            color: "#DCE3EE"
+            color: pad.ghostTextColor
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
