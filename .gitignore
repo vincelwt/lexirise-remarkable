@@ -1,0 +1,4 @@
+/backend/target/
+/dist/
+resources.rcc
+.DS_Store

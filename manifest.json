@@ -1,0 +1,8 @@
+{
+  "name": "Lexirise",
+  "id": "lexirise",
+  "entry": "/ui/main.qml",
+  "canHaveMultipleFrontends": false,
+  "supportsScaling": true,
+  "version": "0.2.0"
+}

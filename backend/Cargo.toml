@@ -1,0 +1,25 @@
+[package]
+name = "lexirise-remarkable-backend"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "First-party Lexirise AppLoad backend for reMarkable tablets: interactive comics, FSRS review, and stylus character/word practice."
+
+[[bin]]
+name = "entry"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+libc = "0.2"
+rustls-rustcrypto = "0.1.0-pre.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = { version = "3.5", default-features = false, features = ["json", "rustls-no-provider", "rustls-webpki-roots"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

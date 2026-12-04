@@ -1,0 +1,15 @@
+<RCC>
+  <qresource prefix="/">
+    <file>assets/logo.png</file>
+    <file>ui/main.qml</file>
+    <file>ui/PairView.qml</file>
+    <file>ui/WritingCanvas.qml</file>
+    <file>ui/LibraryView.qml</file>
+    <file>ui/ComicReaderView.qml</file>
+    <file>ui/LookupSheet.qml</file>
+    <file>ui/ReviewView.qml</file>
+    <file>ui/CharacterPracticeView.qml</file>
+    <file>ui/WordPracticeView.qml</file>
+    <file>ui/SettingsView.qml</file>
+  </qresource>
+</RCC>
