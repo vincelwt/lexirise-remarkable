@@ -12,7 +12,7 @@ Rectangle {
 
     // E-ink handwriting guide colours and widths (neutral greys avoid Gallery 3 colour dithering)
     readonly property string inactiveBorderColor: "#6E6E6E"
-    readonly property string ghostTextColor: "#787878"
+    readonly property string ghostTextColor: "#B4B4B4"
     readonly property string guideBaseLineColor: "#808080"
     readonly property string guidePrimaryColor: "#949494"
     readonly property string guideSecondaryColor: "#AAAAAA"
