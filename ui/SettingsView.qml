@@ -38,17 +38,17 @@ Rectangle {
             anchors.left: parent.left
             anchors.leftMargin: px(40)
             anchors.verticalCenter: parent.verticalCenter
-            width: px(140)
+            width: px(60)
             height: px(60)
             radius: px(10)
             color: "#FFFFFF"
             border.color: "#CBD4E1"
             border.width: 2
-            Text {
+            Icon {
                 anchors.centerIn: parent
-                text: "< Back"
-                font.family: "Noto Sans"
-                font.pixelSize: px(23)
+                width: px(26)
+                height: px(26)
+                name: "back"
                 color: "#16181D"
             }
             MouseArea {

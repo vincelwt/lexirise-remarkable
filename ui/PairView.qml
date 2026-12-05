@@ -59,18 +59,18 @@ Rectangle {
         anchors.right: parent.right
         anchors.topMargin: px(36)
         anchors.rightMargin: px(40)
-        width: px(68)
+        width: px(64)
         height: px(64)
         radius: px(12)
         color: "#FFFFFF"
         border.color: "#CBD4E1"
         border.width: 2
 
-        Text {
+        Icon {
             anchors.centerIn: parent
-            text: "×"
-            font.family: "Noto Sans"
-            font.pixelSize: px(36)
+            width: px(28)
+            height: px(28)
+            name: "close"
             color: "#16181D"
         }
         MouseArea {

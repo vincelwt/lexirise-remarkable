@@ -208,17 +208,17 @@ Rectangle {
                 visible: charView.characters && charView.characters.length > 0
 
                 Rectangle {
-                    width: px(96)
+                    width: px(56)
                     height: px(52)
                     radius: px(10)
                     color: "#FFFFFF"
                     border.color: charView.currentIndex > 0 ? "#16181D" : "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "< Prev"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(20)
+                        width: px(24)
+                        height: px(24)
+                        name: "prev"
                         color: charView.currentIndex > 0 ? "#16181D" : "#9AA7BA"
                     }
                     MouseArea {
@@ -231,24 +231,22 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     text: (charView.currentIndex + 1) + " / " + charView.characters.length
                     font.family: "Noto Sans Mono"
-                    font.pixelSize: px(22)
-                    font.bold: true
+                    font.pixelSize: px(21)
                     color: "#16181D"
                 }
 
                 Rectangle {
-                    width: px(96)
+                    width: px(56)
                     height: px(52)
                     radius: px(10)
                     color: "#1D7BE0"
                     border.color: "#1D7BE0"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "Next >"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(20)
-                        font.bold: true
+                        width: px(24)
+                        height: px(24)
+                        name: "next"
                         color: "#FFFFFF"
                     }
                     MouseArea {
@@ -412,26 +410,25 @@ Rectangle {
             }
         }
 
-        // Practice toolbar
+        // Practice toolbar (crisp vector icons for trace, eraser, undo, clear)
         Row {
             visible: !charView.loading && !!charView.currentItem()
             width: parent.width
-            spacing: px(14)
+            spacing: px(12)
 
             Rectangle {
-                width: px(220)
+                width: px(56)
                 height: px(54)
                 radius: px(10)
-                color: charView.showTraceGuide ? "#E8F3FF" : "#F5F7FA"
+                color: charView.showTraceGuide ? "#E8F3FF" : "#FFFFFF"
                 border.color: charView.showTraceGuide ? "#1D7BE0" : "#CBD4E1"
                 border.width: 2
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: "Trace Guide: " + (charView.showTraceGuide ? "On" : "Off")
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(20)
-                    font.bold: true
-                    color: "#16181D"
+                    width: px(26)
+                    height: px(26)
+                    name: charView.showTraceGuide ? "eye" : "eyeOff"
+                    color: charView.showTraceGuide ? "#1D7BE0" : "#555E6D"
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -441,13 +438,13 @@ Rectangle {
 
             Repeater {
                 model: [
-                    { label: "Fine", w: 3 },
-                    { label: "Med", w: 5 },
-                    { label: "Thick", w: 8 }
+                    { label: "S", w: 3 },
+                    { label: "M", w: 5 },
+                    { label: "L", w: 8 }
                 ]
                 delegate: Rectangle {
                     property bool active: charView.penThickness === modelData.w
-                    width: px(92)
+                    width: px(56)
                     height: px(54)
                     radius: px(10)
                     color: active ? "#16181D" : "#FFFFFF"
@@ -457,7 +454,7 @@ Rectangle {
                         anchors.centerIn: parent
                         text: modelData.label
                         font.family: "Noto Sans"
-                        font.pixelSize: px(19)
+                        font.pixelSize: px(20)
                         color: active ? "#FFFFFF" : "#16181D"
                     }
                     MouseArea {
@@ -468,18 +465,17 @@ Rectangle {
             }
 
             Rectangle {
-                width: px(136)
+                width: px(56)
                 height: px(54)
                 radius: px(10)
                 color: charView.manualEraser ? "#D94126" : "#FFFFFF"
                 border.color: charView.manualEraser ? "#D94126" : "#CBD4E1"
                 border.width: 2
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: charView.manualEraser ? "Eraser: On" : "Eraser"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(20)
-                    font.bold: charView.manualEraser
+                    width: px(26)
+                    height: px(26)
+                    name: "eraser"
                     color: charView.manualEraser ? "#FFFFFF" : "#16181D"
                 }
                 MouseArea {
@@ -489,18 +485,17 @@ Rectangle {
             }
 
             Rectangle {
-                width: px(152)
+                width: px(56)
                 height: px(54)
                 radius: px(10)
                 color: "#FFFFFF"
-                border.color: "#D94126"
+                border.color: "#CBD4E1"
                 border.width: 2
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: "Clear Sheet"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(20)
-                    font.bold: true
+                    width: px(26)
+                    height: px(26)
+                    name: "clear"
                     color: "#D94126"
                 }
                 MouseArea {
@@ -609,7 +604,6 @@ Rectangle {
                             text: modelData.text
                             font.family: "Noto Sans SC"
                             font.pixelSize: px(30)
-                            font.bold: true
                             color: "#16181D"
                         }
                         Text {

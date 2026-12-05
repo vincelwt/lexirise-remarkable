@@ -215,6 +215,8 @@ pub struct StartStudySessionRequest {
     pub mode: Option<String>,
     pub source_type: Option<String>,
     pub deck_id: Option<i64>,
+    #[serde(default)]
+    pub saved_session_id: Option<String>,
     pub vocabulary_ids: Option<Vec<i64>>,
     pub directions: Option<Vec<String>>,
     pub proficiency: Option<Vec<i32>>,
@@ -498,6 +500,46 @@ pub struct StudySourceSentence {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SavedStudySessionSummary {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    pub language: String,
+    pub unit_type: String,
+    pub direction: String,
+    pub review_mode: String,
+    #[serde(default)]
+    pub source_type: Option<String>,
+    #[serde(default)]
+    pub deck_id: Option<i64>,
+    #[serde(default)]
+    pub due_count: i64,
+    #[serde(default)]
+    pub new_count: i64,
+    #[serde(default)]
+    pub learning_count: i64,
+    #[serde(default)]
+    pub review_count: i64,
+    #[serde(default)]
+    pub last_studied_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudyCardCharacterInfo {
+    #[serde(default)]
+    pub hint: Option<String>,
+    #[serde(default)]
+    pub stroke_count: Option<i64>,
+    #[serde(default)]
+    pub radical: Option<String>,
+    #[serde(default)]
+    pub components: Vec<RichCharacterComponent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StudyCard {
     pub vocabulary_id: i64,
     pub direction: String,
@@ -506,9 +548,35 @@ pub struct StudyCard {
     pub unit_type: String,
     pub text: String,
     pub reading: Option<String>,
+    #[serde(default)]
+    pub alternative_readings: Vec<String>,
+    #[serde(default)]
+    pub other_forms: Vec<String>,
     pub translation: Option<String>,
+    #[serde(default)]
+    pub definitions: Vec<String>,
+    #[serde(default)]
+    pub part_of_speech: Vec<String>,
+    #[serde(default)]
+    pub rank: Option<i64>,
+    #[serde(default)]
+    pub system_tags: Vec<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub examples: Vec<RichWordExample>,
+    #[serde(default)]
+    pub character_info: Option<StudyCardCharacterInfo>,
     pub source_sentence: Option<StudySourceSentence>,
     pub proficiency: Option<i32>,
+    #[serde(default)]
+    pub fsrs_state: Option<String>,
+    #[serde(default)]
+    pub reps: i64,
+    #[serde(default)]
+    pub lapses: i64,
+    #[serde(default)]
+    pub stability: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -729,6 +797,8 @@ pub struct StudySummaryPayload {
     pub today_new_count: i64,
     pub daily_new_limit: i64,
     pub remaining_new_today: i64,
+    #[serde(default)]
+    pub saved_sessions: Vec<SavedStudySessionSummary>,
     pub decks: Vec<StudyDeckSummary>,
 }
 

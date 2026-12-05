@@ -4,8 +4,8 @@ use crate::protocol::{
     PracticeCharacterItem, QueuedStudyReview, RawApiComicPackage, RichBreakdownChar,
     RichCharacterComponent, RichCharacterInfo, RichSupplementalGroup, RichTopWord,
     RichWordDetails, RichWordExample, RichWordSense, SaveVocabularyRequest,
-    StartStudySessionRequest, StudyCard, StudyDeckSummary, StudySessionPayload,
-    StudySummaryPayload, UpdateProgressRequest,
+    SavedStudySessionSummary, StartStudySessionRequest, StudyCard, StudyDeckSummary,
+    StudySessionPayload, StudySummaryPayload, UpdateProgressRequest,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -913,6 +913,11 @@ impl LexiriseClient {
             .cloned()
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
+        let saved_sessions: Vec<SavedStudySessionSummary> = raw
+            .get("savedSessions")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
 
         Ok(StudySummaryPayload {
             language: raw
@@ -951,6 +956,7 @@ impl LexiriseClient {
                 .and_then(|n| n.get("remainingToday"))
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0),
+            saved_sessions,
             decks,
         })
     }
@@ -970,6 +976,14 @@ impl LexiriseClient {
         source_obj.insert("type".to_string(), Value::String(source_type.to_string()));
         if let Some(deck_id) = req.deck_id {
             source_obj.insert("deckId".to_string(), Value::Number(deck_id.into()));
+        }
+        if let Some(ref sid) = req.saved_session_id {
+            if !sid.trim().is_empty() {
+                source_obj.insert(
+                    "savedSessionId".to_string(),
+                    Value::String(sid.trim().to_string()),
+                );
+            }
         }
         if let Some(ref ids) = req.vocabulary_ids {
             if !ids.is_empty() {

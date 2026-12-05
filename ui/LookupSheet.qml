@@ -24,6 +24,10 @@ Rectangle {
     property string noteDraft: ""
     property bool noteSavedNotice: false
 
+    // Content-hugging height so short definitions/breakdowns have zero wasted white space
+    readonly property int chromeHeight: px(28) + px(44) + tokenFlick.height + headwordRow.height + px(44) + px(36)
+    readonly property int preferredHeight: chromeHeight + Math.min(px(360), Math.max(px(92), bodyCol.implicitHeight + px(24)))
+
     color: "#FFFFFF"
     border.width: 0
 
@@ -284,35 +288,35 @@ Rectangle {
     Column {
         id: mainCol
         anchors.fill: parent
-        anchors.topMargin: px(14)
-        anchors.leftMargin: px(28)
-        anchors.rightMargin: px(28)
-        anchors.bottomMargin: px(14)
-        spacing: px(10)
+        anchors.topMargin: px(12)
+        anchors.leftMargin: px(26)
+        anchors.rightMargin: px(26)
+        anchors.bottomMargin: px(12)
+        spacing: px(8)
 
-        // Row 1: Bubble nav + Close
+        // Row 1: Bubble nav + Close (crisp icon buttons)
         Item {
             width: parent.width
-            height: px(50)
+            height: px(44)
 
             Row {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: px(10)
+                spacing: px(8)
 
                 Rectangle {
-                    width: px(88)
-                    height: px(46)
+                    width: px(46)
+                    height: px(42)
                     radius: px(8)
                     color: "#FFFFFF"
-                    border.color: bubbleCount > 1 ? "#16181D" : "#CBD4E1"
+                    border.color: bubbleCount > 1 ? "#CBD4E1" : "#E5EAF1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "< Prev"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(19)
-                        color: bubbleCount > 1 ? "#16181D" : "#9AA7BA"
+                        width: px(22)
+                        height: px(22)
+                        name: "prev"
+                        color: bubbleCount > 1 ? "#16181D" : "#B0BAC8"
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -323,25 +327,25 @@ Rectangle {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Bubble " + (bubbleIndex + 1) + " / " + Math.max(1, bubbleCount)
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(19)
+                    text: (bubbleIndex + 1) + " / " + Math.max(1, bubbleCount)
+                    font.family: "Noto Sans Mono"
+                    font.pixelSize: px(18)
                     color: "#555E6D"
                 }
 
                 Rectangle {
-                    width: px(88)
-                    height: px(46)
+                    width: px(46)
+                    height: px(42)
                     radius: px(8)
                     color: "#FFFFFF"
-                    border.color: bubbleCount > 1 ? "#16181D" : "#CBD4E1"
+                    border.color: bubbleCount > 1 ? "#CBD4E1" : "#E5EAF1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "Next >"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(19)
-                        color: bubbleCount > 1 ? "#16181D" : "#9AA7BA"
+                        width: px(22)
+                        height: px(22)
+                        name: "next"
+                        color: bubbleCount > 1 ? "#16181D" : "#B0BAC8"
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -353,20 +357,30 @@ Rectangle {
                 // Back pill when inspecting a constituent character
                 Rectangle {
                     visible: sheet.inspectingChar.length > 0
-                    width: backWordText.implicitWidth + px(24)
-                    height: px(46)
+                    width: backWordRow.implicitWidth + px(22)
+                    height: px(42)
                     radius: px(8)
                     color: "#E8F3FF"
                     border.color: "#1D7BE0"
                     border.width: 2
-                    Text {
-                        id: backWordText
+                    Row {
+                        id: backWordRow
                         anchors.centerIn: parent
-                        text: "< Back to " + (sheet.currentToken() ? sheet.currentToken().surface : "word")
-                        font.family: "Noto Sans SC"
-                        font.pixelSize: px(19)
-                        font.bold: true
-                        color: "#1D7BE0"
+                        spacing: px(6)
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: px(18)
+                            height: px(18)
+                            name: "back"
+                            color: "#1D7BE0"
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: sheet.currentToken() ? sheet.currentToken().surface : "Word"
+                            font.family: "Noto Sans SC"
+                            font.pixelSize: px(20)
+                            color: "#1D7BE0"
+                        }
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -381,17 +395,17 @@ Rectangle {
             Rectangle {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                width: px(54)
-                height: px(46)
+                width: px(44)
+                height: px(42)
                 radius: px(8)
                 color: "#FFFFFF"
-                border.color: "#16181D"
+                border.color: "#CBD4E1"
                 border.width: 2
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: "×"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(30)
+                    width: px(22)
+                    height: px(22)
+                    name: "close"
                     color: "#16181D"
                 }
                 MouseArea {
@@ -401,11 +415,11 @@ Rectangle {
             }
         }
 
-        // Row 2: Compact bubble token selector chips
+        // Row 2: Compact bubble token selector chips (no bold on CJK for crisp e-ink legibility!)
         Flickable {
             id: tokenFlick
             width: parent.width
-            height: Math.min(px(110), Math.max(px(56), tokenFlow.implicitHeight + px(4)))
+            height: Math.min(px(96), Math.max(px(48), tokenFlow.implicitHeight + px(4)))
             contentWidth: width
             contentHeight: tokenFlow.implicitHeight
             clip: true
@@ -425,8 +439,8 @@ Rectangle {
                         property int prof: modelData.proficiency || 0
                         property bool tappable: !!modelData.isWordLike
 
-                        width: chipText.implicitWidth + px(20)
-                        height: px(46)
+                        width: chipText.implicitWidth + px(18)
+                        height: px(42)
                         radius: px(8)
                         color: isSelected ? "#1D7BE0" : (tappable && prof === 0 ? "#F0F4F9" : "#FFFFFF")
                         border.color: isSelected ? "#1D7BE0" : (tappable ? (prof === 0 ? "#16181D" : (prof <= 2 ? "#D48806" : (prof === 3 ? "#8FA3BF" : "transparent"))) : "transparent")
@@ -437,8 +451,7 @@ Rectangle {
                             anchors.centerIn: parent
                             text: modelData.surface || ""
                             font.family: "Noto Sans SC"
-                            font.pixelSize: px(25)
-                            font.bold: isSelected || (tappable && prof === 0)
+                            font.pixelSize: px(24)
                             color: isSelected ? "#FFFFFF" : "#16181D"
                         }
 
@@ -488,8 +501,7 @@ Rectangle {
                             return base
                         }
                         font.family: "Noto Sans SC"
-                        font.pixelSize: px(32)
-                        font.bold: true
+                        font.pixelSize: px(34)
                         color: "#16181D"
                     }
 
@@ -888,7 +900,6 @@ Rectangle {
                                         text: modelData.text || ""
                                         font.family: "Noto Sans SC"
                                         font.pixelSize: px(28)
-                                        font.bold: true
                                         color: "#16181D"
                                     }
                                     MouseArea {
@@ -1068,7 +1079,6 @@ Rectangle {
                                 text: (index + 1) + ".  " + (modelData.text || "")
                                 font.family: "Noto Sans SC"
                                 font.pixelSize: px(24)
-                                font.bold: true
                                 color: "#16181D"
                             }
                             Text {
@@ -1135,7 +1145,6 @@ Rectangle {
                                     text: modelData.text || ""
                                     font.family: "Noto Sans SC"
                                     font.pixelSize: px(26)
-                                    font.bold: true
                                     color: sheet.inspectingChar === modelData.text ? "#FFFFFF" : "#16181D"
                                 }
                                 MouseArea {
@@ -1156,7 +1165,6 @@ Rectangle {
                             text: "Radical: " + (charsTabCol.ci && charsTabCol.ci.radical ? charsTabCol.ci.radical : "")
                             font.family: "Noto Sans SC"
                             font.pixelSize: px(22)
-                            font.bold: true
                             color: "#16181D"
                         }
                         Text {
@@ -1190,7 +1198,6 @@ Rectangle {
                                 text: modelData.character || ""
                                 font.family: "Noto Sans SC"
                                 font.pixelSize: px(26)
-                                font.bold: true
                                 color: "#1D7BE0"
                             }
                             Text {
@@ -1227,7 +1234,6 @@ Rectangle {
                                 text: modelData.word || ""
                                 font.family: "Noto Sans SC"
                                 font.pixelSize: px(23)
-                                font.bold: true
                                 color: "#16181D"
                             }
                             Text {

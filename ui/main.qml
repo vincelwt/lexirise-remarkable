@@ -581,19 +581,30 @@ Rectangle {
 
             Rectangle {
                 visible: root.pendingSyncCount > 0
-                width: px(130)
-                height: px(56)
+                width: syncBadgeRow.implicitWidth + px(24)
+                height: px(54)
                 radius: px(10)
                 color: "#FFF7E6"
                 border.color: "#D48806"
                 border.width: 2
-                Text {
+                Row {
+                    id: syncBadgeRow
                     anchors.centerIn: parent
-                    text: "Sync (" + root.pendingSyncCount + ")"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(20)
-                    font.bold: true
-                    color: "#D48806"
+                    spacing: px(8)
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: px(22)
+                        height: px(22)
+                        name: "sync"
+                        color: "#D48806"
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: String(root.pendingSyncCount)
+                        font.family: "Noto Sans Mono"
+                        font.pixelSize: px(19)
+                        color: "#D48806"
+                    }
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -602,17 +613,17 @@ Rectangle {
             }
 
             Rectangle {
-                width: px(124)
-                height: px(56)
+                width: px(56)
+                height: px(54)
                 radius: px(10)
                 color: "#FFFFFF"
                 border.color: "#CBD4E1"
                 border.width: 2
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: "Settings"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(21)
+                    width: px(26)
+                    height: px(26)
+                    name: "settings"
                     color: "#16181D"
                 }
                 MouseArea {
@@ -622,17 +633,17 @@ Rectangle {
             }
 
             Rectangle {
-                width: px(58)
-                height: px(56)
+                width: px(56)
+                height: px(54)
                 radius: px(10)
                 color: "#FFFFFF"
                 border.color: "#CBD4E1"
                 border.width: 2
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: "×"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(32)
+                    width: px(24)
+                    height: px(24)
+                    name: "close"
                     color: "#16181D"
                 }
                 MouseArea {

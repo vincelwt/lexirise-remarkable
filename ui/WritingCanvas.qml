@@ -31,23 +31,33 @@ Rectangle {
     property color inkColor: "#000000"
     property bool activeBorder: false
 
-    // Stylus / eraser / palm rejection controls
+    // Stylus / eraser controls
     property bool manualEraser: false
     readonly property bool hardwareEraser: !!(appRoot && appRoot.stylusTool === "eraser")
     readonly property bool isErasing: manualEraser || hardwareEraser
 
-    // Stroke history: array of { w, minX, maxX, minY, maxY, pts: [{x, y, w}] }
+    // Flat numeric stroke history: array of { w, minX, maxX, minY, maxY, coords: [x0, y0, x1, y1, ...] }
     property var strokes: []
     property var activeStroke: null
-    property var pendingSegments: []
     property bool fullRepaintNeeded: true
     property int strokeCount: 0
     readonly property bool hasInk: strokeCount > 0
 
+    // Zero-allocation ring buffer for incremental segments in the current frame (eliminates GC pauses!)
+    property var segX0: []
+    property var segY0: []
+    property var segX1: []
+    property var segY1: []
+    property int segLen: 0
+    property real lastX: 0
+    property real lastY: 0
+    property bool hasActivePoint: false
+
     function clear() {
         strokes = []
         activeStroke = null
-        pendingSegments = []
+        segLen = 0
+        hasActivePoint = false
         strokeCount = 0
         fullRepaintNeeded = true
         inkCanvas.requestPaint()
@@ -58,71 +68,90 @@ Rectangle {
         var copy = strokes.slice(0, strokes.length - 1)
         strokes = copy
         strokeCount = copy.length
-        pendingSegments = []
+        segLen = 0
         fullRepaintNeeded = true
         inkCanvas.requestPaint()
     }
 
-    function beginStroke(px, py, pressure, eraserMode) {
+    function markSegmentDirty(x0, y0, x1, y1) {
+        var margin = pad.penWidth + 6
+        var rx = Math.max(0, Math.floor(Math.min(x0, x1) - margin))
+        var ry = Math.max(0, Math.floor(Math.min(y0, y1) - margin))
+        var rx2 = Math.min(inkCanvas.width, Math.ceil(Math.max(x0, x1) + margin))
+        var ry2 = Math.min(inkCanvas.height, Math.ceil(Math.max(y0, y1) + margin))
+        var rw = Math.max(4, rx2 - rx)
+        var rh = Math.max(4, ry2 - ry)
+        inkCanvas.markDirty(Qt.rect(rx, ry, rw, rh))
+    }
+
+    function beginStroke(px, py, eraserMode) {
         if (eraserMode) {
+            hasActivePoint = false
             eraseAt(px, py)
             return
         }
-        var w = computeWidth(pressure)
         activeStroke = {
-            w: w,
+            w: pad.penWidth,
             minX: px,
             maxX: px,
             minY: py,
             maxY: py,
-            pts: [{ x: px, y: py, w: w }]
+            coords: [px, py]
         }
-        pendingSegments.push({ x0: px, y0: py, x1: px, y1: py, w: w, dot: true })
-        inkCanvas.requestPaint()
+        lastX = px
+        lastY = py
+        hasActivePoint = true
+
+        var idx = segLen
+        segX0[idx] = px
+        segY0[idx] = py
+        segX1[idx] = px + 0.1
+        segY1[idx] = py + 0.1
+        segLen = idx + 1
+        markSegmentDirty(px, py, px, py)
     }
 
-    function extendStroke(px, py, pressure, eraserMode) {
+    function extendStroke(px, py, eraserMode) {
         if (eraserMode) {
             activeStroke = null
+            hasActivePoint = false
             eraseAt(px, py)
             return
         }
-        if (!activeStroke) {
-            beginStroke(px, py, pressure, false)
+        if (!hasActivePoint || !activeStroke) {
+            beginStroke(px, py, false)
             return
         }
-        var pts = activeStroke.pts
-        var last = pts[pts.length - 1]
-        var dx = px - last.x
-        var dy = py - last.y
-        if (dx * dx + dy * dy < 4.0) return
+        var dx = px - lastX
+        var dy = py - lastY
+        if (dx * dx + dy * dy < 3.0) return
 
-        var w = computeWidth(pressure)
-        pts.push({ x: px, y: py, w: w })
+        var coords = activeStroke.coords
+        coords.push(px)
+        coords.push(py)
         if (px < activeStroke.minX) activeStroke.minX = px
         if (px > activeStroke.maxX) activeStroke.maxX = px
         if (py < activeStroke.minY) activeStroke.minY = py
         if (py > activeStroke.maxY) activeStroke.maxY = py
 
-        pendingSegments.push({ x0: last.x, y0: last.y, x1: px, y1: py, w: w, dot: false })
-        inkCanvas.requestPaint()
+        var idx = segLen
+        segX0[idx] = lastX
+        segY0[idx] = lastY
+        segX1[idx] = px
+        segY1[idx] = py
+        segLen = idx + 1
+        markSegmentDirty(lastX, lastY, px, py)
+
+        lastX = px
+        lastY = py
     }
 
     function finishStroke() {
+        hasActivePoint = false
         if (!activeStroke) return
-        var next = strokes ? strokes.slice(0) : []
-        next.push(activeStroke)
-        strokes = next
+        strokes.push(activeStroke)
         activeStroke = null
-        strokeCount = next.length
-    }
-
-    function computeWidth(pressure) {
-        if (pressure && pressure > 0.05) {
-            var clamped = Math.max(0.15, Math.min(1.0, pressure))
-            return Math.max(2, pad.penWidth * (0.65 + 0.65 * clamped))
-        }
-        return pad.penWidth
+        strokeCount = strokes.length
     }
 
     function pointToSegmentDistSq(px, py, ax, ay, bx, by) {
@@ -159,14 +188,14 @@ Rectangle {
                 continue
             }
             var hit = false
-            var pts = s.pts
-            if (pts.length === 1) {
-                var dx = pts[0].x - ex
-                var dy = pts[0].y - ey
+            var c = s.coords
+            if (c.length === 2) {
+                var dx = c[0] - ex
+                var dy = c[1] - ey
                 if (dx * dx + dy * dy <= r2) hit = true
             } else {
-                for (var j = 1; j < pts.length; j++) {
-                    if (pointToSegmentDistSq(ex, ey, pts[j - 1].x, pts[j - 1].y, pts[j].x, pts[j].y) <= r2) {
+                for (var j = 2; j < c.length; j += 2) {
+                    if (pointToSegmentDistSq(ex, ey, c[j - 2], c[j - 1], c[j], c[j + 1]) <= r2) {
                         hit = true
                         break
                     }
@@ -182,7 +211,7 @@ Rectangle {
         if (removed) {
             strokes = kept
             strokeCount = kept.length
-            pendingSegments = []
+            segLen = 0
             fullRepaintNeeded = true
             inkCanvas.requestPaint()
         }
@@ -210,6 +239,7 @@ Rectangle {
             var pt = pad.mapFromItem(pad.appRoot, gx, gy)
             if (pt.x >= -24 && pt.x <= pad.width + 24 && pt.y >= -24 && pt.y <= pad.height + 24) {
                 pad.activeStroke = null
+                pad.hasActivePoint = false
                 pad.eraseAt(pt.x, pt.y)
             }
         }
@@ -309,18 +339,18 @@ Rectangle {
             verticalAlignment: Text.AlignVCenter
         }
 
-        // Persistent incremental ink layer (never clears while writing!)
+        // Persistent incremental ink layer with dirty-rect batching and zero per-sample allocations
         Canvas {
             id: inkCanvas
             anchors.fill: parent
             renderTarget: Canvas.Image
-            renderStrategy: Canvas.Immediate
+            renderStrategy: Canvas.Cooperative
             smooth: false
 
             onPaint: {
                 var ctx = getContext("2d")
                 ctx.strokeStyle = pad.inkColor
-                ctx.fillStyle = pad.inkColor
+                ctx.lineWidth = pad.penWidth
                 ctx.lineCap = "round"
                 ctx.lineJoin = "round"
 
@@ -334,44 +364,37 @@ Rectangle {
                     if (pad.activeStroke) {
                         drawFullStroke(ctx, pad.activeStroke)
                     }
-                    pad.pendingSegments = []
+                    pad.segLen = 0
                     return
                 }
 
-                var segs = pad.pendingSegments
-                if (!segs || segs.length === 0) return
-                for (var i = 0; i < segs.length; i++) {
-                    var seg = segs[i]
-                    ctx.lineWidth = seg.w || pad.penWidth
-                    if (seg.dot) {
-                        ctx.beginPath()
-                        ctx.arc(seg.x0, seg.y0, ctx.lineWidth / 2, 0, Math.PI * 2)
-                        ctx.fill()
-                    } else {
-                        ctx.beginPath()
-                        ctx.moveTo(seg.x0, seg.y0)
-                        ctx.lineTo(seg.x1, seg.y1)
-                        ctx.stroke()
-                    }
+                var count = pad.segLen
+                if (count <= 0) return
+                var xs0 = pad.segX0
+                var ys0 = pad.segY0
+                var xs1 = pad.segX1
+                var ys1 = pad.segY1
+                ctx.beginPath()
+                for (var i = 0; i < count; i++) {
+                    ctx.moveTo(xs0[i], ys0[i])
+                    ctx.lineTo(xs1[i], ys1[i])
                 }
-                pad.pendingSegments = []
+                ctx.stroke()
+                pad.segLen = 0
             }
 
             function drawFullStroke(ctx, stroke) {
-                var pts = stroke.pts
-                if (!pts || pts.length === 0) return
-                var w = stroke.w || pad.penWidth
-                ctx.lineWidth = w
-                if (pts.length === 1) {
-                    ctx.beginPath()
-                    ctx.arc(pts[0].x, pts[0].y, w / 2, 0, Math.PI * 2)
-                    ctx.fill()
-                    return
-                }
+                var c = stroke.coords
+                if (!c || c.length < 2) return
+                ctx.lineWidth = stroke.w || pad.penWidth
                 ctx.beginPath()
-                ctx.moveTo(pts[0].x, pts[0].y)
-                for (var i = 1; i < pts.length; i++) {
-                    ctx.lineTo(pts[i].x, pts[i].y)
+                ctx.moveTo(c[0], c[1])
+                if (c.length === 2) {
+                    ctx.lineTo(c[0] + 0.1, c[1] + 0.1)
+                } else {
+                    for (var i = 2; i < c.length; i += 2) {
+                        ctx.lineTo(c[i], c[i + 1])
+                    }
                 }
                 ctx.stroke()
             }
@@ -384,24 +407,22 @@ Rectangle {
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: 8
-        width: eraserLabel.implicitWidth + 18
-        height: 30
+        width: 34
+        height: 34
         radius: 6
         color: "#FFECE8"
         border.color: "#D94126"
         border.width: 2
-        Text {
-            id: eraserLabel
+        Icon {
             anchors.centerIn: parent
-            text: "Eraser"
-            font.family: "Noto Sans"
-            font.pixelSize: 16
-            font.bold: true
+            width: 20
+            height: 20
+            name: "eraser"
             color: "#D94126"
         }
     }
 
-    // Primary Marker & touch drawing area (MouseArea receives xochitl's Marker & touch events reliably)
+    // Primary Marker & touch drawing area
     MouseArea {
         id: drawArea
         anchors.fill: parent
@@ -409,14 +430,12 @@ Rectangle {
         preventStealing: true
 
         onPressed: function(mouse) {
-            var erasing = pad.isErasing
-            pad.beginStroke(mouse.x, mouse.y, 0.55, erasing)
+            pad.beginStroke(mouse.x, mouse.y, pad.isErasing)
         }
 
         onPositionChanged: function(mouse) {
             if (!pressed) return
-            var erasing = pad.isErasing
-            pad.extendStroke(mouse.x, mouse.y, 0.55, erasing)
+            pad.extendStroke(mouse.x, mouse.y, pad.isErasing)
         }
 
         onReleased: function(mouse) {

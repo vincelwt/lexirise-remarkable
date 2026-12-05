@@ -438,7 +438,7 @@ Rectangle {
                         color: "#1D7BE0"
                     }
 
-                    // Revealed target word (shown big directly above handwriting for comparison!)
+                    // Revealed target word (clean non-bold CJK for crisp e-ink legibility)
                     Text {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
@@ -446,7 +446,6 @@ Rectangle {
                         text: activeWordSheet.card ? activeWordSheet.card.text : ""
                         font.family: "Noto Sans SC"
                         font.pixelSize: px(66)
-                        font.bold: true
                         color: "#1F7A4C"
                     }
 
@@ -499,19 +498,18 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(190)
+                    width: px(56)
                     height: px(54)
                     radius: px(10)
-                    color: wordView.showGhostTrace ? "#E8F3FF" : "#F5F7FA"
+                    color: wordView.showGhostTrace ? "#E8F3FF" : "#FFFFFF"
                     border.color: wordView.showGhostTrace ? "#1D7BE0" : "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: wordView.showGhostTrace ? "Hide Trace" : "Show Trace"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(20)
-                        font.bold: true
-                        color: "#16181D"
+                        width: px(26)
+                        height: px(26)
+                        name: wordView.showGhostTrace ? "eye" : "eyeOff"
+                        color: wordView.showGhostTrace ? "#1D7BE0" : "#555E6D"
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -520,17 +518,17 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(110)
+                    width: px(56)
                     height: px(54)
                     radius: px(10)
                     color: "#FFFFFF"
                     border.color: "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "Undo"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(20)
+                        width: px(26)
+                        height: px(26)
+                        name: "undo"
                         color: "#16181D"
                     }
                     MouseArea {
@@ -540,18 +538,17 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(128)
+                    width: px(56)
                     height: px(54)
                     radius: px(10)
                     color: wordView.manualEraser ? "#D94126" : "#FFFFFF"
                     border.color: wordView.manualEraser ? "#D94126" : "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: wordView.manualEraser ? "Eraser: On" : "Eraser"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(20)
-                        font.bold: wordView.manualEraser
+                        width: px(26)
+                        height: px(26)
+                        name: "eraser"
                         color: wordView.manualEraser ? "#FFFFFF" : "#16181D"
                     }
                     MouseArea {
@@ -561,18 +558,17 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(110)
+                    width: px(56)
                     height: px(54)
                     radius: px(10)
                     color: "#FFFFFF"
-                    border.color: "#D94126"
+                    border.color: "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "Clear"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(20)
-                        font.bold: true
+                        width: px(26)
+                        height: px(26)
+                        name: "clear"
                         color: "#D94126"
                     }
                     MouseArea {

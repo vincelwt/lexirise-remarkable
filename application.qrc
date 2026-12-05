@@ -3,6 +3,7 @@
     <file>assets/logo.png</file>
     <file>ui/main.qml</file>
     <file>ui/PairView.qml</file>
+    <file>ui/Icon.qml</file>
     <file>ui/WritingCanvas.qml</file>
     <file>ui/LibraryView.qml</file>
     <file>ui/ComicReaderView.qml</file>

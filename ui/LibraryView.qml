@@ -95,21 +95,21 @@ Rectangle {
                 }
             }
 
-            // Refresh button on right
-            Item { width: Math.max(0, parent.width - px(740)); height: 1 }
+            // Refresh icon button on right
+            Item { width: Math.max(0, parent.width - px(686)); height: 1 }
 
             Rectangle {
-                width: px(114)
+                width: px(56)
                 height: px(56)
                 radius: px(10)
                 color: "#FFFFFF"
                 border.color: "#CBD4E1"
                 border.width: 2
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: "Refresh"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(20)
+                    width: px(24)
+                    height: px(24)
+                    name: "refresh"
                     color: "#16181D"
                 }
                 MouseArea {
@@ -126,8 +126,8 @@ Rectangle {
             spacing: px(12)
 
             Rectangle {
-                width: parent.width - px(142)
-                height: px(60)
+                width: parent.width - px(72)
+                height: px(58)
                 radius: px(10)
                 color: "#F8FAFC"
                 border.color: "#CBD4E1"
@@ -162,16 +162,15 @@ Rectangle {
             }
 
             Rectangle {
-                width: px(130)
-                height: px(60)
+                width: px(60)
+                height: px(58)
                 radius: px(10)
                 color: "#1D7BE0"
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: "Search"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(22)
-                    font.bold: true
+                    width: px(25)
+                    height: px(25)
+                    name: "search"
                     color: "#FFFFFF"
                 }
                 MouseArea {
@@ -329,7 +328,7 @@ Rectangle {
                     }
                 }
 
-                // Series title + chapter count
+                // Series title + chapter count (no bold on CJK for crisp e-ink legibility)
                 Text {
                     width: parent.width
                     maximumLineCount: 2
@@ -337,8 +336,7 @@ Rectangle {
                     elide: Text.ElideRight
                     text: modelData.title || modelData.titleEn || ("Series " + modelData.id)
                     font.family: "Noto Sans SC"
-                    font.pixelSize: px(21)
-                    font.bold: true
+                    font.pixelSize: px(22)
                     color: "#16181D"
                 }
 
@@ -418,7 +416,6 @@ Rectangle {
                         text: modelData.title
                         font.family: "Noto Sans SC"
                         font.pixelSize: px(25)
-                        font.bold: true
                         color: "#16181D"
                     }
                     Text {
@@ -458,17 +455,17 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(112)
+                    width: px(56)
                     height: px(56)
                     radius: px(10)
                     color: "#FFFFFF"
-                    border.color: "#D94126"
+                    border.color: "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "Remove"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(19)
+                        width: px(24)
+                        height: px(24)
+                        name: "clear"
                         color: "#D94126"
                     }
                     MouseArea {
@@ -510,18 +507,17 @@ Rectangle {
 
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
-                width: px(134)
-                height: px(58)
+                width: px(56)
+                height: px(56)
                 radius: px(10)
                 color: "#FFFFFF"
-                border.color: "#16181D"
+                border.color: "#CBD4E1"
                 border.width: 2
-                Text {
+                Icon {
                     anchors.centerIn: parent
-                    text: "< Comics"
-                    font.family: "Noto Sans"
-                    font.pixelSize: px(21)
-                    font.bold: true
+                    width: px(26)
+                    height: px(26)
+                    name: "back"
                     color: "#16181D"
                 }
                 MouseArea {
@@ -532,7 +528,7 @@ Rectangle {
 
             Column {
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - px(320)
+                width: parent.width - px(248)
                 spacing: px(2)
                 Text {
                     width: parent.width
@@ -540,7 +536,6 @@ Rectangle {
                     text: (appRoot && appRoot.selectedSeries) ? (appRoot.selectedSeries.title || "") : ""
                     font.family: "Noto Sans SC"
                     font.pixelSize: px(28)
-                    font.bold: true
                     color: "#16181D"
                 }
                 Text {
@@ -623,7 +618,6 @@ Rectangle {
                             }
                             font.family: "Noto Sans SC"
                             font.pixelSize: px(24)
-                            font.bold: true
                             color: "#16181D"
                         }
 

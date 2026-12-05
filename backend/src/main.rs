@@ -557,12 +557,14 @@ fn spawn_thumbnail_downloads(
             let cfg = st.snapshot_config();
             if let Ok(client) = LexiriseClient::from_config(&cfg) {
                 if let Ok(bytes) = client.download_series_thumbnail(series_id, cfg.grayscale) {
-                    if let Ok(file_url) = st
-                        .store
-                        .lock()
-                        .expect("store lock")
-                        .save_thumbnail(series_id, &bytes)
-                    {
+                    let saved_url = {
+                        st.store
+                            .lock()
+                            .expect("store lock")
+                            .save_thumbnail(series_id, &bytes)
+                            .ok()
+                    };
+                    if let Some(file_url) = saved_url {
                         let _ = tx.send_json(
                             MSG_OUT_THUMBNAIL_READY,
                             &ThumbnailReadyPayload {
@@ -622,20 +624,21 @@ fn ensure_page_ready(
     page_index: usize,
 ) -> Result<(Vec<ReaderSlice>, usize)> {
     let chapter_id = pkg.chapter.id;
-    if let Ok(Some(slices)) = state
-        .store
-        .lock()
-        .expect("store lock")
-        .load_prepared_page(chapter_id, page_index)
-    {
-        let cached_count = state
-            .store
-            .lock()
-            .expect("store lock")
-            .load_chapter_meta(chapter_id)
-            .map(|m| m.cached_pages.len())
-            .unwrap_or(1);
-        return Ok((slices, cached_count));
+    let cached_hit = {
+        let store = state.store.lock().expect("store lock");
+        match store.load_prepared_page(chapter_id, page_index) {
+            Ok(Some(slices)) => {
+                let cached_count = store
+                    .load_chapter_meta(chapter_id)
+                    .map(|m| m.cached_pages.len())
+                    .unwrap_or(1);
+                Some((slices, cached_count))
+            }
+            _ => None,
+        }
+    };
+    if let Some(hit) = cached_hit {
+        return Ok(hit);
     }
 
     let Some(page) = pkg.pages.get(page_index) else {
@@ -912,6 +915,19 @@ fn handle_get_page(state: Arc<SharedState>, sender: AppLoadSender, req: GetPageR
     };
     if req.page_index >= pkg.pages.len() {
         return;
+    }
+
+    // If a background prefetch worker is already downloading this exact page, wait briefly so we reuse it cleanly.
+    for _ in 0..80 {
+        let is_inflight = state
+            .in_flight_pages
+            .lock()
+            .expect("inflight pages")
+            .contains(&(req.chapter_id, req.page_index));
+        if !is_inflight {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(75));
     }
 
     match ensure_page_ready(&state, &pkg, req.page_index) {
@@ -1267,7 +1283,9 @@ fn handle_fetch_study_summary(
     }
 
     match client.fetch_study_summary(selected.as_deref(), languages) {
-        Ok(summary) => {
+        Ok(mut summary) => {
+            summary.saved_sessions.truncate(20);
+            summary.decks.truncate(20);
             let _ = sender.send_json(MSG_OUT_STUDY_SUMMARY, &summary);
         }
         Err(err) => send_error(sender, "study_summary_failed", err.to_string()),
@@ -1290,8 +1308,18 @@ fn handle_start_study_session(
 
     match client.start_study_session(&req) {
         Ok(mut session) => {
-            // Keep study session payload safely under AppLoad's MAX_MESSAGE_LENGTH.
+            // Keep study session payload safely under AppLoad's MAX_MESSAGE_LENGTH while preserving rich card backs.
             let safe_budget = MAX_SAFE_OUTBOUND_BYTES - 4_096;
+            if serde_json::to_string(&session)
+                .map(|s| s.len())
+                .unwrap_or(0)
+                > safe_budget
+            {
+                for card in &mut session.cards {
+                    card.examples.truncate(1);
+                    card.definitions.truncate(3);
+                }
+            }
             while session.cards.len() > 5
                 && serde_json::to_string(&session)
                     .map(|s| s.len())

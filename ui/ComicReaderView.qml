@@ -668,21 +668,20 @@ Rectangle {
                 spacing: px(10)
                 z: 10
 
-                // Quick 1-tap scroll up/down buttons for comfortable e-ink webtoon reading
+                // Quick 1-tap scroll up/down icon buttons for comfortable e-ink webtoon reading
                 Rectangle {
                     visible: reader.scrollMode
-                    width: px(56)
+                    width: px(48)
                     height: px(46)
                     radius: px(8)
                     color: "#EEFFFFFF"
                     border.color: "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "Up"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(16)
-                        font.bold: true
+                        width: px(24)
+                        height: px(24)
+                        name: "up"
                         color: "#16181D"
                     }
                     MouseArea {
@@ -693,18 +692,17 @@ Rectangle {
 
                 Rectangle {
                     visible: reader.scrollMode
-                    width: px(64)
+                    width: px(48)
                     height: px(46)
                     radius: px(8)
                     color: "#EEFFFFFF"
                     border.color: "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "Down"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(16)
-                        font.bold: true
+                        width: px(24)
+                        height: px(24)
+                        name: "down"
                         color: "#16181D"
                     }
                     MouseArea {
@@ -713,22 +711,21 @@ Rectangle {
                     }
                 }
 
-                // Quick Rotate button for standard manga
+                // Quick Rotate icon button for standard manga
                 Rectangle {
                     visible: !reader.scrollMode
-                    width: px(92)
+                    width: px(48)
                     height: px(46)
                     radius: px(8)
-                    color: "#EEFFFFFF"
-                    border.color: "#CBD4E1"
+                    color: reader.rotatedSideways ? "#EE1D7BE0" : "#EEFFFFFF"
+                    border.color: reader.rotatedSideways ? "#1D7BE0" : "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: reader.rotatedSideways ? "Portrait" : "Rotate"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(17)
-                        font.bold: true
-                        color: "#16181D"
+                        width: px(24)
+                        height: px(24)
+                        name: "rotate"
+                        color: reader.rotatedSideways ? "#FFFFFF" : "#16181D"
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -765,7 +762,7 @@ Rectangle {
             }
         }
 
-        // FLOATING OVERLAY WORD MODAL: Docks opposite the tapped bubble so the comic NEVER scrolls or redraws!
+        // FLOATING COMPACT OVERLAY WORD MODAL: Hugs content tightly and docks opposite the tapped bubble!
         LookupSheet {
             id: lookupSheet
             visible: reader.lookupOpen
@@ -773,7 +770,7 @@ Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             y: reader.lookupDockTop ? 0 : (parent.height - height)
-            height: Math.round(parent.height * 0.48)
+            height: Math.min(Math.round(parent.height * 0.37), Math.max(px(290), preferredHeight))
             dockedTop: reader.lookupDockTop
 
             appRoot: reader.appRoot
@@ -823,18 +820,17 @@ Rectangle {
                 spacing: px(14)
 
                 Rectangle {
-                    width: px(136)
-                    height: px(58)
+                    width: px(56)
+                    height: px(56)
                     radius: px(10)
                     color: "#FFFFFF"
-                    border.color: "#16181D"
+                    border.color: "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: "< Library"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(21)
-                        font.bold: true
+                        width: px(26)
+                        height: px(26)
+                        name: "back"
                         color: "#16181D"
                     }
                     MouseArea {
@@ -852,12 +848,11 @@ Rectangle {
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(px(120), readerStage.width - px(980))
+                    width: Math.max(px(160), readerStage.width - px(620))
                     elide: Text.ElideRight
                     text: reader.chapter ? (reader.chapter.title || reader.chapter.titleEn || ("Chapter " + reader.chapter.id)) : ""
                     font.family: "Noto Sans SC"
-                    font.pixelSize: px(23)
-                    font.bold: true
+                    font.pixelSize: px(24)
                     color: "#16181D"
                 }
             }
@@ -870,18 +865,17 @@ Rectangle {
 
                 // Toggle Webtoon Scroll vs Paged Manga
                 Rectangle {
-                    width: px(112)
+                    width: px(56)
                     height: px(56)
                     radius: px(10)
                     color: reader.scrollMode ? "#1D7BE0" : "#F5F7FA"
                     border.color: reader.scrollMode ? "#1D7BE0" : "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: reader.scrollMode ? "Scroll" : "Pages"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(19)
-                        font.bold: true
+                        width: px(26)
+                        height: px(26)
+                        name: reader.scrollMode ? "scroll" : "pages"
                         color: reader.scrollMode ? "#FFFFFF" : "#16181D"
                     }
                     MouseArea {
@@ -892,18 +886,17 @@ Rectangle {
 
                 Rectangle {
                     visible: !reader.scrollMode
-                    width: px(108)
+                    width: px(56)
                     height: px(56)
                     radius: px(10)
                     color: reader.rotatedSideways ? "#1D7BE0" : "#F5F7FA"
                     border.color: reader.rotatedSideways ? "#1D7BE0" : "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: reader.manualRotation === 0 ? "Rotate" : (reader.manualRotation + "°")
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(18)
-                        font.bold: true
+                        width: px(26)
+                        height: px(26)
+                        name: "rotate"
                         color: reader.rotatedSideways ? "#FFFFFF" : "#16181D"
                     }
                     MouseArea {
@@ -914,18 +907,17 @@ Rectangle {
 
                 Rectangle {
                     visible: !reader.scrollMode
-                    width: px(120)
+                    width: px(56)
                     height: px(56)
                     radius: px(10)
                     color: reader.zoomMode === "fitWidth" ? "#1D7BE0" : "#F5F7FA"
                     border.color: reader.zoomMode === "fitWidth" ? "#1D7BE0" : "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: reader.zoomMode === "fitWidth" ? "Fit Width" : "Fit Page"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(18)
-                        font.bold: true
+                        width: px(26)
+                        height: px(26)
+                        name: reader.zoomMode === "fitWidth" ? "fitWidth" : "fitPage"
                         color: reader.zoomMode === "fitWidth" ? "#FFFFFF" : "#16181D"
                     }
                     MouseArea {
@@ -935,19 +927,18 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(124)
+                    width: px(56)
                     height: px(56)
                     radius: px(10)
                     color: reader.showOutlines ? "#E8F3FF" : "#F5F7FA"
                     border.color: reader.showOutlines ? "#1D7BE0" : "#CBD4E1"
                     border.width: 2
-                    Text {
+                    Icon {
                         anchors.centerIn: parent
-                        text: reader.showOutlines ? "Boxes: On" : "Boxes: Off"
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(18)
-                        font.bold: true
-                        color: "#16181D"
+                        width: px(26)
+                        height: px(26)
+                        name: "boxes"
+                        color: reader.showOutlines ? "#1D7BE0" : "#555E6D"
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -960,7 +951,7 @@ Rectangle {
 
                 Rectangle {
                     visible: !reader.scrollMode
-                    width: px(80)
+                    width: px(68)
                     height: px(56)
                     radius: px(10)
                     color: "#F5F7FA"
@@ -971,7 +962,6 @@ Rectangle {
                         text: reader.isRtl ? "RTL" : "LTR"
                         font.family: "Noto Sans"
                         font.pixelSize: px(18)
-                        font.bold: true
                         color: "#16181D"
                     }
                     MouseArea {
@@ -984,21 +974,30 @@ Rectangle {
                 }
 
                 Rectangle {
-                    width: px(158)
+                    width: (reader.cachedPageCount >= reader.totalPages && reader.totalPages > 0) ? px(56) : px(112)
                     height: px(56)
                     radius: px(10)
                     color: (reader.cachedPageCount >= reader.totalPages && reader.totalPages > 0) ? "#E8F7EF" : "#FFF7E6"
                     border.color: (reader.cachedPageCount >= reader.totalPages && reader.totalPages > 0) ? "#1F7A4C" : "#D48806"
                     border.width: 2
-                    Text {
+                    Row {
                         anchors.centerIn: parent
-                        text: (reader.cachedPageCount >= reader.totalPages && reader.totalPages > 0)
-                            ? "Offline Ready"
-                            : ("Save (" + reader.cachedPageCount + "/" + reader.totalPages + ")")
-                        font.family: "Noto Sans"
-                        font.pixelSize: px(18)
-                        font.bold: true
-                        color: (reader.cachedPageCount >= reader.totalPages && reader.totalPages > 0) ? "#1F7A4C" : "#D48806"
+                        spacing: px(6)
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: px(24)
+                            height: px(24)
+                            name: (reader.cachedPageCount >= reader.totalPages && reader.totalPages > 0) ? "check" : "download"
+                            color: (reader.cachedPageCount >= reader.totalPages && reader.totalPages > 0) ? "#1F7A4C" : "#D48806"
+                        }
+                        Text {
+                            visible: !(reader.cachedPageCount >= reader.totalPages && reader.totalPages > 0)
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: reader.cachedPageCount + "/" + reader.totalPages
+                            font.family: "Noto Sans Mono"
+                            font.pixelSize: px(16)
+                            color: "#D48806"
+                        }
                     }
                     MouseArea {
                         anchors.fill: parent
